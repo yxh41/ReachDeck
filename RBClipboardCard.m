@@ -433,17 +433,18 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rbPreviewTapped:)];
     [overlay addGestureRecognizer:tap];
 
-    // 0.6.11: the Reachability window is not always a full-screen band, and a
-    // physically-centred panel pushed long text / big images under the status
-    // bar or off the bottom edge. Bound the panel by the window's safe area,
-    // bias it upward, and give images a smaller cap of their own.
+    // 0.6.12: pin the panel to the top of the usable area. Under Reachability
+    // the whole interface is shifted down, so the top of the screen is empty
+    // wallpaper -- the safest place for a preview, since the deck and the
+    // bottom edge can never cover it. The panel grows downward from here and
+    // scrolls internally if the content is taller than the remaining room.
     UIEdgeInsets safe = win.safeAreaInsets;
     if (safe.top < 1.0 && self.view.safeAreaInsets.top > 1.0) safe = self.view.safeAreaInsets;
     if (safe.top < 1.0) safe.top = 44.0;
     if (safe.bottom < 1.0) safe.bottom = 20.0;
-    CGFloat availTop = safe.top + 14.0;
-    CGFloat availBottom = win.bounds.size.height - safe.bottom - 14.0;
-    CGFloat availH = MAX(availBottom - availTop, 180.0);
+    CGFloat panelTop = safe.top + 6.0;
+    CGFloat panelBottomLimit = win.bounds.size.height - safe.bottom - 8.0;
+    CGFloat availH = MAX(panelBottomLimit - panelTop, 180.0);
     CGFloat maxW = win.bounds.size.width - 56.0;
     if (maxW < 200.0) maxW = win.bounds.size.width - 24.0;
     CGFloat pad = 16.0;
@@ -514,8 +515,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     }
 
     if (panelH > availH) panelH = availH;
-    CGFloat panelY = availTop + MAX(0.0, (availH - panelH) * 0.22);
-    panel.frame = CGRectMake((win.bounds.size.width - maxW) / 2.0, panelY,
+    panel.frame = CGRectMake((win.bounds.size.width - maxW) / 2.0, panelTop,
                              maxW, panelH);
     [overlay addSubview:panel];
     [win addSubview:overlay];
