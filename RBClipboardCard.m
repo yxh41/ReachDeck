@@ -433,12 +433,27 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rbPreviewTapped:)];
     [overlay addGestureRecognizer:tap];
 
-    CGFloat maxW = win.bounds.size.width - 48.0;
-    CGFloat maxH = win.bounds.size.height * 0.72;
+    // 0.6.11: the Reachability window is not always a full-screen band, and a
+    // physically-centred panel pushed long text / big images under the status
+    // bar or off the bottom edge. Bound the panel by the window's safe area,
+    // bias it upward, and give images a smaller cap of their own.
+    UIEdgeInsets safe = win.safeAreaInsets;
+    if (safe.top < 1.0 && self.view.safeAreaInsets.top > 1.0) safe = self.view.safeAreaInsets;
+    if (safe.top < 1.0) safe.top = 44.0;
+    if (safe.bottom < 1.0) safe.bottom = 20.0;
+    CGFloat availTop = safe.top + 14.0;
+    CGFloat availBottom = win.bounds.size.height - safe.bottom - 14.0;
+    CGFloat availH = MAX(availBottom - availTop, 180.0);
+    CGFloat maxW = win.bounds.size.width - 56.0;
+    if (maxW < 200.0) maxW = win.bounds.size.width - 24.0;
     CGFloat pad = 16.0;
     CGFloat contentY = 12.0 + 20.0 + 10.0;
     CGFloat contentW = maxW - pad * 2;
-    CGFloat contentMaxH = maxH - contentY - pad;
+    CGFloat imgMaxH = availH * 0.55;
+    CGFloat textMaxH = availH * 0.70;
+    RBLog(@"clipboard preview layout win=%.0fx%.0f safe=%.0f/%.0f avail=%.0f img=%.0f text=%.0f",
+          win.bounds.size.width, win.bounds.size.height,
+          safe.top, safe.bottom, availH, imgMaxH, textMaxH);
 
     UIView *panel = [[UIView alloc] initWithFrame:CGRectZero];
     panel.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
@@ -461,7 +476,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         CGFloat ih = image.size.height * image.scale;
         if (iw < 1) iw = 1;
         if (ih < 1) ih = 1;
-        CGFloat scale = MIN(contentW / iw, contentMaxH / ih);
+        CGFloat scale = MIN(contentW / iw, imgMaxH / ih);
         CGSize fit = CGSizeMake(iw * scale, ih * scale);
         UIImageView *iv = [[UIImageView alloc] initWithImage:image];
         iv.contentMode = UIViewContentModeScaleAspectFit;
@@ -483,14 +498,14 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
                                    attributes:@{NSFontAttributeName: font}
                                       context:nil];
         CGFloat rawH = ceil(r.size.height) + 6.0;
-        CGFloat textH = MIN(MAX(rawH, 30.0), contentMaxH);
+        CGFloat textH = MIN(MAX(rawH, 30.0), textMaxH);
         UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(pad, contentY, contentW, textH)];
         tv.backgroundColor = [UIColor clearColor];
         tv.textColor = [UIColor whiteColor];
         tv.font = font;
         tv.editable = NO;
         tv.selectable = NO;
-        tv.scrollEnabled = (rawH > contentMaxH);
+        tv.scrollEnabled = (rawH > textMaxH);
         tv.textContainerInset = UIEdgeInsetsZero;
         tv.textContainer.lineFragmentPadding = 0;
         tv.text = text;
@@ -498,8 +513,9 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         panelH = contentY + textH + pad;
     }
 
-    panel.frame = CGRectMake((win.bounds.size.width - maxW) / 2.0,
-                             (win.bounds.size.height - panelH) / 2.0,
+    if (panelH > availH) panelH = availH;
+    CGFloat panelY = availTop + MAX(0.0, (availH - panelH) * 0.22);
+    panel.frame = CGRectMake((win.bounds.size.width - maxW) / 2.0, panelY,
                              maxW, panelH);
     [overlay addSubview:panel];
     [win addSubview:overlay];
