@@ -43,6 +43,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 @property (nonatomic, assign) CGFloat styleBorder;
 @property (nonatomic, assign) BOOL styleCompact;
 @property (nonatomic, strong) dispatch_source_t pollTimer;
+@property (nonatomic, strong) UIView *previewOverlay;
 - (void)buildView;
 - (void)rbStartPolling;
 - (void)rbPollPasteboard;
@@ -52,6 +53,10 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 - (void)rbRestoreAtIndex:(NSUInteger)index;
 - (void)rbTouchDown:(UIControl *)sender;
 - (void)rbScheduleDisarm;
+- (void)rbRowLongPress:(UILongPressGestureRecognizer *)gesture;
+- (void)rbShowPreviewAtIndex:(NSUInteger)index;
+- (void)rbDismissPreview:(BOOL)animated;
+- (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture;
 @end
 
 @implementation RBClipboardCard
@@ -101,7 +106,9 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 }
 
 - (void)rbWillUnmount {
-    // Nothing masked by default; the list is safe to show on every mount.
+    // A preview overlay lives on the window, not on this card; drop it so it
+    // cannot outlive the deck when the user switches cards or dismisses it.
+    [self rbDismissPreview:NO];
 }
 
 - (void)setStyleOpacity:(CGFloat)opacity corner:(CGFloat)corner border:(CGFloat)border compact:(BOOL)compact {
@@ -320,6 +327,15 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     [row addTarget:self action:@selector(rbScheduleDisarm)
           forControlEvents:(UIControlEventTouchCancel | UIControlEventTouchUpOutside)];
 
+    // 0.6.10: long-press opens a full-content preview. The recognizer keeps its
+    // default cancelsTouchesInView=YES, so a fired long-press cancels the
+    // UIControl tracking and the row cannot also fire its restore action.
+    UILongPressGestureRecognizer *press =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rbRowLongPress:)];
+    press.minimumPressDuration = 0.45;
+    press.allowableMovement = 12.0;
+    [row addGestureRecognizer:press];
+
     UILabel *typeL = [[UILabel alloc] init];
     typeL.text = item.type;
     typeL.font = [UIFont systemFontOfSize:(_styleCompact ? 10 : 11) weight:UIFontWeightSemibold];
@@ -388,6 +404,143 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     if (n) [self rbRestoreAtIndex:n.unsignedIntegerValue];
 }
 
+#pragma mark - preview
+
+- (void)rbRowLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    NSNumber *n = objc_getAssociatedObject(gesture.view, "rbIndex");
+    if (!n) return;
+    [self rbShowPreviewAtIndex:n.unsignedIntegerValue];
+}
+
+// The overlay is mounted on the host window rather than the Reachability
+// container: the container's hitTest only forwards whitelisted tags, so a
+// preview living inside it would swallow nothing and the tap-to-close gesture
+// would fall through to the deck.
+- (void)rbShowPreviewAtIndex:(NSUInteger)index {
+    if (index >= self.history.count) return;
+    UIWindow *win = self.view.window;
+    if (!win) { RBLog(@"clipboard preview bail: no window"); return; }
+    RBClipboardItem *item = self.history[index];
+    [self rbDismissPreview:NO];
+    RBPrivacyArmInteraction();
+
+    UIView *overlay = [[UIView alloc] initWithFrame:win.bounds];
+    overlay.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.68];
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    overlay.userInteractionEnabled = YES;
+    UITapGestureRecognizer *tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rbPreviewTapped:)];
+    [overlay addGestureRecognizer:tap];
+
+    CGFloat maxW = win.bounds.size.width - 48.0;
+    CGFloat maxH = win.bounds.size.height * 0.72;
+    CGFloat pad = 16.0;
+    CGFloat contentY = 12.0 + 20.0 + 10.0;
+    CGFloat contentW = maxW - pad * 2;
+    CGFloat contentMaxH = maxH - contentY - pad;
+
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectZero];
+    panel.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
+    panel.layer.cornerRadius = 20.0;
+    panel.layer.cornerCurve = kCACornerCurveContinuous;
+    panel.layer.borderWidth = 1.0;
+    panel.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22].CGColor;
+    panel.clipsToBounds = YES;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, 12.0, contentW, 20.0)];
+    title.text = [NSString stringWithFormat:@"%@ · %@", item.type, item.time ?: @""];
+    title.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    title.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.66];
+    [panel addSubview:title];
+
+    CGFloat panelH = contentY + pad;
+    UIImage *image = ([item.payload isKindOfClass:[UIImage class]]) ? (UIImage *)item.payload : nil;
+    if (image) {
+        CGFloat iw = image.size.width * image.scale;
+        CGFloat ih = image.size.height * image.scale;
+        if (iw < 1) iw = 1;
+        if (ih < 1) ih = 1;
+        CGFloat scale = MIN(contentW / iw, contentMaxH / ih);
+        CGSize fit = CGSizeMake(iw * scale, ih * scale);
+        UIImageView *iv = [[UIImageView alloc] initWithImage:image];
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+        iv.frame = CGRectMake(pad + (contentW - fit.width) / 2.0, contentY,
+                              fit.width, fit.height);
+        [panel addSubview:iv];
+        panelH = contentY + fit.height + pad;
+    } else {
+        NSString *text = nil;
+        if ([item.payload isKindOfClass:[NSString class]]) {
+            text = (NSString *)item.payload;
+        } else if ([item.payload isKindOfClass:[NSURL class]]) {
+            text = [(NSURL *)item.payload absoluteString];
+        }
+        text = text ?: @"";
+        UIFont *font = [UIFont systemFontOfSize:15];
+        CGRect r = [text boundingRectWithSize:CGSizeMake(contentW, CGFLOAT_MAX)
+                                      options:NSStringDrawingUsesLineFragmentOrigin
+                                   attributes:@{NSFontAttributeName: font}
+                                      context:nil];
+        CGFloat rawH = ceil(r.size.height) + 6.0;
+        CGFloat textH = MIN(MAX(rawH, 30.0), contentMaxH);
+        UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(pad, contentY, contentW, textH)];
+        tv.backgroundColor = [UIColor clearColor];
+        tv.textColor = [UIColor whiteColor];
+        tv.font = font;
+        tv.editable = NO;
+        tv.selectable = NO;
+        tv.scrollEnabled = (rawH > contentMaxH);
+        tv.textContainerInset = UIEdgeInsetsZero;
+        tv.textContainer.lineFragmentPadding = 0;
+        tv.text = text;
+        [panel addSubview:tv];
+        panelH = contentY + textH + pad;
+    }
+
+    panel.frame = CGRectMake((win.bounds.size.width - maxW) / 2.0,
+                             (win.bounds.size.height - panelH) / 2.0,
+                             maxW, panelH);
+    [overlay addSubview:panel];
+    [win addSubview:overlay];
+    self.previewOverlay = overlay;
+
+    overlay.alpha = 0.0;
+    panel.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    [UIView animateWithDuration:0.18
+                          delay:0
+                        options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        overlay.alpha = 1.0;
+        panel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    RBLog(@"clipboard preview show type=%@ index=%lu", item.type, (unsigned long)index);
+}
+
+- (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture {
+    (void)gesture;
+    [self rbDismissPreview:YES];
+}
+
+- (void)rbDismissPreview:(BOOL)animated {
+    UIView *overlay = self.previewOverlay;
+    if (!overlay) return;
+    self.previewOverlay = nil;
+    if (!animated) {
+        [overlay removeFromSuperview];
+        RBLog(@"clipboard preview dismiss");
+        return;
+    }
+    [UIView animateWithDuration:0.15
+                     animations:^{ overlay.alpha = 0.0; }
+                     completion:^(BOOL finished) {
+        (void)finished;
+        [overlay removeFromSuperview];
+    }];
+    RBLog(@"clipboard preview dismiss");
+    [self rbScheduleDisarm];
+}
+
 #pragma mark - interaction
 
 - (void)rbTouchDown:(UIControl *)sender {
@@ -401,6 +554,15 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
                    dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
+        // A long-press preview arms suppression, then the release fires
+        // TouchCancel -> this method. Without re-arming, the panel would close
+        // ~0.35s later while the preview is still up, so keep the flag alive
+        // and check again until the overlay is gone.
+        if (strongSelf.previewOverlay) {
+            RBPrivacyArmInteraction();
+            [strongSelf rbScheduleDisarm];
+            return;
+        }
         RBPrivacyCancelInteraction();
     });
 }

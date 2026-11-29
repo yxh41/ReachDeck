@@ -142,7 +142,7 @@
 			<key>defaults</key>
 			<string>com.zlhkf.ReachDeck</string>
 			<key>footerText</key>
-			<string>自动记住最近复制的文本、图片、链接（最多 20 条，不写入磁盘）。点按任一历史即可回填到剪贴板。</string>
+			<string>自动记住最近复制的文本、图片、链接（最多 20 条，不写入磁盘）。点按任一历史回填到剪贴板，长按查看全文或全图。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
