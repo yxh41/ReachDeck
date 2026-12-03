@@ -161,7 +161,6 @@ static id rbq_flashlightController(void) {
     static BOOL logged = NO;
     if (!logged) {
         logged = YES;
-
     }
     return ctl;
 }
@@ -190,7 +189,6 @@ static BOOL rbq_flashlightSet(BOOL on) {
     SEL sOff = NSSelectorFromString(@"turnFlashlightOffForReason:");
     if (rbq_can(ctl, sOn) && rbq_can(ctl, sOff)) {
         if (rbq_can(ctl, sAvail) && !((BOOL (*)(id, SEL))objc_msgSend)(ctl, sAvail)) {
-
             return NO;
         }
         if (on) {
@@ -202,10 +200,8 @@ static BOOL rbq_flashlightSet(BOOL on) {
             if (lv == 0) lv = 4;
             if (rbq_can(ctl, sSet)) ((void (*)(id, SEL, unsigned long long))objc_msgSend)(ctl, sSet, lv);
             ((void (*)(id, SEL, id))objc_msgSend)(ctl, sOn, @"ReachDeck");
-
         } else {
             ((void (*)(id, SEL, id))objc_msgSend)(ctl, sOff, @"ReachDeck");
-
         }
         return YES;
     }
@@ -403,7 +399,6 @@ static BOOL rbq_lockScreen(void) {
     int nLD   = rbq_responders(selLD, NO, rLD, 12);
     int nLDD  = rbq_responders(selLDD, NO, rLDD, 12);
 
-
     // ① SHELLX-verified screen-off path: the C function itself, not an ObjC method.
     void *wUI = rbq_dl("/System/Library/PrivateFrameworks/UIKitServices.framework/UIKitServices");
     void *fpSim = wUI ? dlsym(wUI, "_simulateLockButtonPress") : NULL;
@@ -501,7 +496,6 @@ static void rbq_recordToggle(void) {
         SEL sStop = NSSelectorFromString(@"stopSystemRecording:");
         if (rbq_can(rec, sStop)) {
             ((void (*)(id, SEL, id))objc_msgSend)(rec, sStop, (id)^(NSError *e) { (void)e; });
-
         } else {
             SEL sStop2 = NSSelectorFromString(@"stopRecordingWithHandler:");
             if (rbq_can(rec, sStop2)) {
@@ -514,10 +508,8 @@ static void rbq_recordToggle(void) {
     SEL sStart = NSSelectorFromString(@"startSystemRecordingWithMicrophoneEnabled:handler:");
     if (rbq_can(rec, sFull)) {
         ((void (*)(id, SEL, BOOL, id, BOOL, id))objc_msgSend)(rec, sFull, NO, nil, YES, (id)^(NSError *e) { (void)e; });
-
     } else if (rbq_can(rec, sStart)) {
         ((void (*)(id, SEL, BOOL, id))objc_msgSend)(rec, sStart, NO, (id)^(NSError *e) { (void)e; });
-
     }
 }
 
@@ -553,7 +545,6 @@ static void rbq_mediaMuteToggle(void) {
     BOOL wantMute = !muted;
     if (wantMute && cur > 0.01f) s_qcMediaSaved = cur;
     float target = wantMute ? 0.0f : (s_qcMediaSaved > 0.01f ? s_qcMediaSaved : 0.5f);
-
 
     // Primary: vcamx tier ④ — explicit category, writes MEDIA volume no matter
     // which category happens to be active. This is the path 0.6.4 was missing.
@@ -617,12 +608,10 @@ static void rbq_locationToggle(void) {
     BOOL want = !before;
     if (rbq_cancls(c, sSet)) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)((id)c, sSet, want);
-
     } else {
         id inst = c ? [[c alloc] init] : nil;
         if (rbq_can(inst, sSet)) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(inst, sSet, want);
-
         }
     }
 }

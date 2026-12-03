@@ -179,7 +179,6 @@ void RBPrivacyCancelInteraction(void) {
     if (!self.expanded) return;
     self.expanded = NO;
     [self rbApplyVisibleRows];
-
 }
 
 #pragma mark - data ingestion
@@ -295,7 +294,6 @@ void RBPrivacyCancelInteraction(void) {
         if (![obj respondsToSelector:@selector(displayName)] &&
             ![obj respondsToSelector:@selector(bundleIdentifier)] &&
             ![obj respondsToSelector:@selector(activeEntityBundleIdentifier)]) {
-
             continue;
         }
 
@@ -306,7 +304,6 @@ void RBPrivacyCancelInteraction(void) {
         if ([obj respondsToSelector:@selector(displayName)]) name = [obj performSelector:@selector(displayName)];
         if (!name) name = bundle;
         if (name.length == 0) {
-
             continue;
         }
 
@@ -316,7 +313,6 @@ void RBPrivacyCancelInteraction(void) {
             system = [sysVal isKindOfClass:[NSNumber class]] ? [sysVal boolValue] : NO;
         }
         if (self.hideSystemServices && system) {
-
             continue;
         }
 
@@ -353,7 +349,6 @@ void RBPrivacyCancelInteraction(void) {
             // gating on active made the duration never appear. We keep the
             // first-seen time; the label counts up from here.
             self.activeSince[key] = [NSDate date];
-
         }
 
         NSMutableDictionary *row = merged[key];
@@ -417,7 +412,6 @@ void RBPrivacyCancelInteraction(void) {
 #pragma mark - row actions
 
 - (void)rbOpenApp:(UITapGestureRecognizer *)gesture {
-
     NSString *bundle = objc_getAssociatedObject(gesture, &kRBRowAssociationKey);
     if (bundle.length == 0) {  return; }
     [self rbCollapseAndLaunchBundle:bundle];
@@ -442,7 +436,6 @@ void RBPrivacyCancelInteraction(void) {
     id mgr = mgrCls ? [mgrCls performSelector:@selector(sharedInstance)] : nil;
     if (mgr && [mgr respondsToSelector:@selector(deactivateReachability)]) {
         [mgr performSelector:@selector(deactivateReachability)];
-
     }
     NSString *pending = [bundle copy];
 
@@ -453,7 +446,6 @@ void RBPrivacyCancelInteraction(void) {
 }
 
 - (void)performLaunchForBundle:(NSString *)bundle {
-
     // 0.2.11 root cause (from the 0.2.10 probe): reachability was ALREADY active=0
     // at +0.1s and stayed 0 through +2.0s, yet ok=0 and the app took seconds.
     // So the sheet collapse is NOT the bottleneck -- the LAUNCH path is:
@@ -503,9 +495,7 @@ void RBPrivacyCancelInteraction(void) {
     if (sbApp && uiCtrl && [uiCtrl respondsToSelector:switcherSel]) {
         @try {
             ((void (*)(id, SEL, id))objc_msgSend)(uiCtrl, switcherSel, sbApp);
-
         } @catch (NSException *ex) {
-
         }
     }
 
@@ -528,7 +518,6 @@ void RBPrivacyCancelInteraction(void) {
                 }
             }
             free(mlist);
-
         }
     });
 
@@ -550,9 +539,7 @@ void RBPrivacyCancelInteraction(void) {
         @try {
             void (^noop)(void) = ^{};
             ((void (*)(id, SEL, id, id, id))objc_msgSend)(fbsSvc, fbsSel, bundle, @{}, noop);
-
         } @catch (NSException *ex) {
-
         }
     }
 
@@ -592,10 +579,8 @@ void RBPrivacyCancelInteraction(void) {
     Class lsCls = objc_getClass("LSApplicationWorkspace");
     LSApplicationWorkspace *ls = (LSApplicationWorkspace *)[lsCls performSelector:@selector(defaultWorkspace)];
     if ([ls respondsToSelector:@selector(openApplicationWithBundleID:)]) {
-
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             [ls openApplicationWithBundleID:bundle];
-
         });
     }
 
@@ -719,7 +704,6 @@ void RBPrivacyCancelInteraction(void) {
     [self.menuOverlay removeFromSuperview];
     self.menuView = nil;
     self.menuOverlay = nil;
-
 }
 
 - (void)rbMenuTapped:(UIButton *)button {
@@ -1052,7 +1036,6 @@ void RBPrivacyCancelInteraction(void) {
     // Arm before SpringBoard's dismiss gesture sees this touch. The field log
     // showed deactivate firing 40-100ms BEFORE the tap's touchUpInside.
     rbPrivacyInteractionActive = YES;
-
 }
 
 - (void)rbExpansionTouchUp:(UIControl *)sender {
@@ -1081,7 +1064,6 @@ void RBPrivacyCancelInteraction(void) {
 - (void)rbExpansionTouchCancel:(UIControl *)sender {
     (void)sender;
     if (!self.menuView) rbPrivacyInteractionActive = NO;
-
 }
 
 - (UIView *)rowViewFor:(NSDictionary *)row {

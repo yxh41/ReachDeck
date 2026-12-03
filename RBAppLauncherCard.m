@@ -106,7 +106,6 @@ static UIImage *rbDockIconImage(NSString *bundleID, CGFloat side) {
         }
     }
     if (!found) {
-
         return nil;
     }
 
@@ -233,7 +232,6 @@ static RBDockLaunchFn rbDockLaunchFn(void) {
         void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
                          RTLD_LAZY);
         if (h) fn = (RBDockLaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifier");
-
     });
     return fn;
 }
@@ -372,7 +370,6 @@ static void rbDockLaunch(NSString *bundleID) {
             if (![bid isKindOfClass:[NSString class]] || !bid.length) continue;
             if ([cbids containsObject:bid]) continue;
             if (!rbDockAppOnDisk(bid)) {
-
                 continue;
             }
             [cbids addObject:bid];
@@ -436,7 +433,6 @@ static void rbDockLaunch(NSString *bundleID) {
             iconView.contentMode = UIViewContentModeCenter;
         }
         nameLabel.text = name;
-
     }
 }
 

@@ -156,7 +156,6 @@ static void RBRebuildCards(void) {
         }
     }
     rbCards = [cards copy];
-
 }
 
 // 0.6.6: order the enabled cards. First come the identifiers the user placed
@@ -255,7 +254,6 @@ static void RBReloadSettings(void) {
     // Rebuild in place while reachability is up; otherwise the next appear does it.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (rbLiveController && rbTopEffect) {
-
             [rbLiveController performSelector:@selector(addRBContainer)];
         }
     });
@@ -416,7 +414,6 @@ static void RBReloadSettings(void) {
     SBReachabilityManager *mgr = [%c(SBReachabilityManager) sharedInstance];
     if ([mgr respondsToSelector:@selector(_notifyObserversReachabilityYOffsetDidChange)]) {
         [mgr _notifyObserversReachabilityYOffsetDidChange];
-
     }
     [self addRBContainer];
 }
@@ -462,7 +459,6 @@ static void RBReloadSettings(void) {
 
 %new
 - (void)addRBContainer {
-
     if (!rbEnabled) {  return; }
     if (!rbCards) RBRebuildCards();
     if (rbCards.count == 0) {  return; }
@@ -734,7 +730,6 @@ static void RBReloadSettings(void) {
         // Card stack: exactly one card is laid out at a time.
         if (showPeek) v.hidden = (i != rbCurrentCardIndex);
         [stack addArrangedSubview:v];
-
     }
 
     rbContainer = container;
@@ -756,7 +751,6 @@ static void RBReloadSettings(void) {
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf rbUpdateUsableGeometry];
-
     });
 }
 
@@ -772,7 +766,6 @@ static void RBReloadSettings(void) {
     NSString *ident = current ? [current rbIdentifier] : nil;
     if ([ident isEqualToString:@"quickcontrols"]) extra = 30.0;
     rbStackCenterYConstraint.constant = (rbCardAtBottom ? 140.0 : -110.0) + extra;
-
 }
 
 %new
@@ -789,7 +782,6 @@ static void RBReloadSettings(void) {
     // appearance can pop again (user takeover only lasts one content cycle).
     if (!has && rbPrivacyPopSuspended) {
         rbPrivacyPopSuspended = NO;
-
     }
 
     if (wantPop && !rbPrivacyPopping) {
@@ -798,7 +790,6 @@ static void RBReloadSettings(void) {
         // whole presentation cycle and correctly restores "the card I was on".
         rbPrivacyPopping = YES;
         [self rbShowCardAtIndex:pIdx];
-
     } else if (!wantPop && rbPrivacyPopping) {
         // Leaving takeover (content gone / switch off / user took over): return
         // to the last card the user chose, clamped to the current deck.
@@ -814,11 +805,9 @@ static void RBReloadSettings(void) {
             if (back == NSNotFound) back = rbCurrentCardIndex; // privacy-only deck: stay put
         }
         [self rbShowCardAtIndex:back];
-
     } else if (wantPop && rbPrivacyPopping && rbCurrentCardIndex != pIdx) {
         // Deck was rebuilt/reordered while popping: stay on the privacy card.
         [self rbShowCardAtIndex:pIdx];
-
     }
 }
 
@@ -842,7 +831,6 @@ static void RBReloadSettings(void) {
     CGFloat safeTop = insets.top;
     if (safeTop <= 0.5) {
         safeTop = (CGRectGetHeight(win.bounds) > 730.0) ? 47.0 : 20.0;
-
     }
     CGFloat notchBottom = safeTop - CGRectGetMinY(containerInWindow);
     // 0.3.3: the rear card sticks out kRBPeekOffset above the front card, so the
@@ -858,7 +846,6 @@ static void RBReloadSettings(void) {
     if (topLimit < 10.0) topLimit = 10.0;
     CGFloat maxTop = CGRectGetHeight(rbContainer.bounds) * 0.45;
     if (topLimit > maxTop) {
-
         topLimit = maxTop;
     }
     CGFloat bottomLimit = CGRectGetHeight(rbContainer.bounds) - 16.0;
@@ -910,7 +897,6 @@ static void RBReloadSettings(void) {
     // arrive before touchUpInside.
     RBPrivacyCancelInteraction();
     RBPrivacyArmInteraction();
-
 }
 
 %new
@@ -1014,7 +1000,6 @@ static void RBReloadSettings(void) {
     if (rbPrivacyPopping) {
         rbPrivacyPopping = NO;
         rbPrivacyPopSuspended = YES;
-
     }
     // 0.6.2: NO outer animateWithDuration. rbShowCardAtIndex: now commits the
     // hidden / height change with performWithoutAnimation and runs exactly one
@@ -1035,7 +1020,6 @@ static void RBReloadSettings(void) {
 - (void)rbPeekTouchCancel:(RBReachDeckPeekButton *)sender {
     (void)sender;
     RBPrivacyCancelInteraction();
-
 }
 
 %end

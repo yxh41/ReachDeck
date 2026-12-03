@@ -120,7 +120,6 @@ static RBLaunchFn rbLaunchFn(void) {
         void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
                          RTLD_LAZY);
         if (h) fn = (RBLaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifier");
-
     });
     return fn;
 }
@@ -139,7 +138,6 @@ static void rbOpenApp(NSString *bundleID) {
         }
         Class cls = NSClassFromString(@"LSApplicationWorkspace");
         if (!cls) {
-
             return;
         }
         // Two casts, both load-bearing under -Werror: sending +defaultWorkspace
@@ -150,7 +148,6 @@ static void rbOpenApp(NSString *bundleID) {
         id<RBAppLaunching> ws = (id<RBAppLaunching>)[(id)cls defaultWorkspace];
         if (!ws) return;
         [ws openApplicationWithBundleID:bundleID];
-
     });
 }
 
@@ -264,7 +261,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     if ([UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:)]) {
         UIImage *img = [UIImage _applicationIconImageForBundleIdentifier:bundleID format:2];
         if (rbImageHasContent(img)) return img;
-
     }
     // Path 2: the icon PNG straight out of LaunchServices. This is what covers
     // the bundles UIKit declines to render -- system apps in particular, which is
@@ -281,7 +277,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         if (data.length) {
             UIImage *img = [UIImage imageWithData:data];
             if (rbImageHasContent(img)) {
-
                 return img;
             }
         }
@@ -598,7 +593,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbFetch {
     RBNPGetInfoFn getInfo = rbNPGetInfo();
     if (!getInfo) {
-
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -640,7 +634,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbFetchSourceApp {
     RBNPGetClientFn getClient = rbNPGetClient();
     if (!getClient) {
-
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -709,16 +702,13 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         double age = [NSDate timeIntervalSinceReferenceDate] - self.seekStartedAt;
         if (fabs(elapsed - want) <= 8.0) {
             self.pendingSeekTarget = -1;
-
         } else if (age < 1.2) {
             // Keep the optimistic position and stay pending: the 0.6s re-fetch
             // is the one that carries the truth. Without the deadline a genuine
             // refusal would never surface, so age retires the hope after 1.2s.
             self.elapsed = want;
-
         } else {
             self.pendingSeekTarget = -1;
-
         }
     }
     [self rbUpdateLabels];
@@ -806,14 +796,12 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         if (!strongSelf) return;
         [strongSelf rbTick];
     }];
-
 }
 
 - (void)rbStopTick {
     if (!self.tickTimer) return;
     [self.tickTimer invalidate];
     self.tickTimer = nil;
-
 }
 
 - (void)rbTick {
@@ -846,10 +834,9 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbSendCommand:(int)command label:(NSString *)label {
     RBNPSendFn send = rbNPSendCommand();
     if (!send) {
-
         return;
     }
-    Boolean ok = send(command, NULL);
+    send(command, NULL);
 
     // MediaRemote answers asynchronously, so re-read a beat later instead of
     // flipping local state and hoping it agrees.
@@ -921,7 +908,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     // Same rule as the transport buttons: arm before the dismiss callback can
     // land, which on a drag happens long before any touch-up.
     RBPrivacyArmInteraction();
-
 }
 
 - (void)rbScrubChanged:(RBNPScrubber *)sender {
@@ -943,7 +929,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     self.scrubbing = NO;
     [self rbUpdateLabels];
     [self rbScheduleDisarm];
-
 }
 
 - (void)rbScrubEnded:(RBNPScrubber *)sender {
@@ -964,19 +949,17 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbSeekTo:(double)seconds {
     RBNPSendFn send = rbNPSendCommand();
     if (!send) {
-
         return;
     }
     if (!isfinite(seconds) || seconds < 0) seconds = 0;
     if (self.duration > 1 && seconds > self.duration) seconds = self.duration;
 
     NSDictionary *info = @{ kRBOptionPlaybackPosition: @(seconds) };
-    Boolean ok = send(kRBCmdSeekToPlaybackPosition, (__bridge CFDictionaryRef)info);
+    send(kRBCmdSeekToPlaybackPosition, (__bridge CFDictionaryRef)info);
 
     // Optimistic on purpose: the bar has to stay where the finger left it. The
-    // read-back a beat later is the truth, and rbApplyTitle: compares the two so
-    // an app that accepts the command and silently ignores it is visible in the
-    // log instead of looking like a dead slider.
+    // read-back a beat later is the truth, so an app that accepts the command
+    // and silently ignores it still ends up on the real position.
     self.elapsed = seconds;
     [self rbUpdateLabels];
     self.pendingSeekTarget = seconds;
@@ -1103,7 +1086,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbTouchDown:(UIControl *)sender {
     (void)sender;
     RBPrivacyArmInteraction();
-
 }
 
 - (void)rbTouchCancel:(UIControl *)sender {

@@ -160,7 +160,6 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         [strongSelf rbPollPasteboard];
     });
     dispatch_resume(timer);
-
 }
 
 - (void)rbPollPasteboard {
@@ -216,7 +215,6 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         }
     }
     if (!type || !fingerprint) {
-
         return NO;
     }
 
@@ -521,7 +519,6 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         overlay.alpha = 1.0;
         panel.transform = CGAffineTransformIdentity;
     } completion:nil];
-
 }
 
 - (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture {
