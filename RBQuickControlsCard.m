@@ -1,9 +1,9 @@
 #import "RBQuickControlsCard.h"
-#import "RBPrivacyCard.h"   // RBLog + shared interaction suppression
+#import "RBPrivacyCard.h"   // shared interaction suppression
 #import <dlfcn.h>            // dlopen for private frameworks
 #import <objc/runtime.h>     // objc_getClass / class_copyMethodList
 #import <objc/message.h>     // objc_msgSend (explicit casts below need the decl)
-#import <string.h>           // strstr in rbq_probe / rbq_pick
+#import <string.h>           // strstr in rbq_pick
 #import <stdlib.h>           // free in rbq_responders
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,23 +69,20 @@ static id rbq_get(Class c, SEL mk) {
 //    is an instance method / C function, so that path could never fire.
 // 🔴 Return the USABLE count (min(cnt,maxn)), never the raw hit count: vcamx 717
 //    returned 115 for a 12-slot array -> out-of-bounds read -> SpringBoard Safe Mode.
-static int rbq_responders(SEL sel, const char *tag, BOOL classSide, Class *out, int maxn) {
+static int rbq_responders(SEL sel, BOOL classSide, Class *out, int maxn) {
     int cnt = 0;
     unsigned int total = 0;
     Class *all = objc_copyClassList(&total);
-    if (!all) { RBLog(@"qc responders %s: copyClassList failed", tag); return 0; }
+    if (!all) {  return 0; }
     for (unsigned int i = 0; i < total; i++) {
         Class c = all[i];
         Class host = classSide ? object_getClass(c) : c;
         if (host && class_respondsToSelector(host, sel)) {
             if (out && cnt < maxn) out[cnt] = c;
             cnt++;
-            if (cnt <= 8) RBLog(@"qc responders %s <- %s", tag, class_getName(c));
         }
     }
     free(all);
-    if (cnt == 0) RBLog(@"qc responders %s: none", tag);
-    else if (cnt > 8) RBLog(@"qc responders %s: total=%d (listed first 8)", tag, cnt);
     return (out && cnt > maxn) ? maxn : cnt;
 }
 
@@ -113,31 +110,6 @@ static id rbq_instance(Class c) {
         if (rbq_cancls(c, s)) return ((id (*)(id, SEL))objc_msgSend)((id)c, s);
     }
     return nil;
-}
-
-// 0.6.3: read the real lock state for before/after self-evidence.
-// Defined AFTER rbq_instance on purpose (plain C: no forward declaration).
-static BOOL rbq_lockActive(void) {
-    id mgr = rbq_instance(objc_getClass("SBLockScreenManager"));
-    SEL s = NSSelectorFromString(@"isLockScreenActive");
-    if (!rbq_can(mgr, s)) return NO;
-    return ((BOOL (*)(id, SEL))objc_msgSend)(mgr, s);
-}
-
-// Method-name probe: dump a class's methods matching a keyword to the log.
-// One dump gives the real name instead of four more rounds of guessing.
-static void rbq_probe(Class c, const char *tag, const char *kw) {
-    if (!c) { RBLog(@"qc probe %s: class missing", tag); return; }
-    unsigned int n = 0;
-    Method *ms = class_copyMethodList(c, &n);
-    if (!ms) { RBLog(@"qc probe %s: no methods", tag); return; }
-    RBLog(@"qc probe %s: %u methods, filter=%s", tag, n, kw ? kw : "*");
-    int hit = 0;
-    for (unsigned int i = 0; i < n && hit < 24; i++) {
-        const char *nm = sel_getName(method_getName(ms[i]));
-        if (!kw || strstr(nm, kw)) { RBLog(@"qc   %s", nm); hit++; }
-    }
-    free(ms);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -189,11 +161,7 @@ static id rbq_flashlightController(void) {
     static BOOL logged = NO;
     if (!logged) {
         logged = YES;
-        RBLog(@"qc flashlight controller cls=%d inst=%d level=%d on=%d off=%d",
-              (int)(c != Nil), (int)(ctl != nil),
-              (int)rbq_can(ctl, NSSelectorFromString(@"level")),
-              (int)rbq_can(ctl, NSSelectorFromString(@"turnFlashlightOnForReason:")),
-              (int)rbq_can(ctl, NSSelectorFromString(@"turnFlashlightOffForReason:")));
+
     }
     return ctl;
 }
@@ -222,7 +190,7 @@ static BOOL rbq_flashlightSet(BOOL on) {
     SEL sOff = NSSelectorFromString(@"turnFlashlightOffForReason:");
     if (rbq_can(ctl, sOn) && rbq_can(ctl, sOff)) {
         if (rbq_can(ctl, sAvail) && !((BOOL (*)(id, SEL))objc_msgSend)(ctl, sAvail)) {
-            RBLog(@"qc flashlight: SBUIFlashlightController unavailable");
+
             return NO;
         }
         if (on) {
@@ -234,10 +202,10 @@ static BOOL rbq_flashlightSet(BOOL on) {
             if (lv == 0) lv = 4;
             if (rbq_can(ctl, sSet)) ((void (*)(id, SEL, unsigned long long))objc_msgSend)(ctl, sSet, lv);
             ((void (*)(id, SEL, id))objc_msgSend)(ctl, sOn, @"ReachDeck");
-            RBLog(@"qc flashlight: SBUIFlashlightController on level=%llu", lv);
+
         } else {
             ((void (*)(id, SEL, id))objc_msgSend)(ctl, sOff, @"ReachDeck");
-            RBLog(@"qc flashlight: SBUIFlashlightController off");
+
         }
         return YES;
     }
@@ -245,15 +213,15 @@ static BOOL rbq_flashlightSet(BOOL on) {
     // be read back from SpringBoard -- only used when the private controller is gone).
     Class c = rbq_cls("AVCaptureDevice", "/System/Library/Frameworks/AVFoundation.framework/AVFoundation");
     SEL sDev = NSSelectorFromString(@"defaultDeviceWithDeviceType:mediaType:position:");
-    if (!rbq_cancls(c, sDev)) { RBLog(@"qc flashlight: no controller and no AVCaptureDevice"); return NO; }
+    if (!rbq_cancls(c, sDev)) {  return NO; }
     id dev = ((id (*)(id, SEL, id, id, NSInteger))objc_msgSend)(
         (id)c, sDev, @"AVCaptureDeviceTypeBuiltInWideAngleCamera", @"vide", 1);
-    if (!dev) { RBLog(@"qc flashlight: no back camera device"); return NO; }
+    if (!dev) {  return NO; }
     NSError *err = nil;
     SEL sLock = NSSelectorFromString(@"lockForConfiguration:");
-    if (!rbq_can(dev, sLock)) { RBLog(@"qc flashlight: lockForConfiguration missing"); return NO; }
+    if (!rbq_can(dev, sLock)) {  return NO; }
     BOOL locked = ((BOOL (*)(id, SEL, id *))objc_msgSend)(dev, sLock, &err);
-    if (!locked) { RBLog(@"qc flashlight: lock failed err=%@", err); return NO; }
+    if (!locked) {  return NO; }
     SEL sMode = NSSelectorFromString(@"setTorchMode:");
     if (rbq_can(dev, sMode)) {
         ((void (*)(id, SEL, NSInteger))objc_msgSend)(dev, sMode, on ? 1 : 0);
@@ -262,7 +230,7 @@ static BOOL rbq_flashlightSet(BOOL on) {
             dev, NSSelectorFromString(@"setTorchModeOnWithLevel:error:"), 1.0f, &err);
     }
     ((void (*)(id, SEL))objc_msgSend)(dev, NSSelectorFromString(@"unlockForConfiguration"));
-    RBLog(@"qc flashlight: AVCaptureDevice fallback set=%d err=%@", (int)on, err);
+
     return YES;
 }
 
@@ -296,20 +264,20 @@ static BOOL rbq_ringerSet(BOOL muted) {
     SEL sSet = NSSelectorFromString(@"setRingerMuted:");
     if (rbq_can(rc, sSet)) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(rc, sSet, muted);
-        RBLog(@"qc ringer setRingerMuted:%d (rc)", (int)muted);
+
         return YES;
     }
     if (rbq_can(sb, sSet)) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(sb, sSet, muted);
-        RBLog(@"qc ringer setRingerMuted:%d (sb)", (int)muted);
+
         return YES;
     }
     if (rbq_can(rc, NSSelectorFromString(@"toggleRingerMute"))) {
         ((void (*)(id, SEL))objc_msgSend)(rc, NSSelectorFromString(@"toggleRingerMute"));
-        RBLog(@"qc ringer toggleRingerMute fallback");
+
         return YES;
     }
-    RBLog(@"qc ringer: no setter (rc=%d)", (int)(rc != nil));
+
     return NO;
 }
 
@@ -326,7 +294,7 @@ static BOOL rbq_lowPowerSet(BOOL on) {
     SEL s = NSSelectorFromString(@"setPowerMode:fromSource:");
     if (rbq_can(pm, s)) {
         ((void (*)(id, SEL, NSInteger, id))objc_msgSend)(pm, s, want, @"ReachDeck");
-        RBLog(@"qc lowpower tier1 _PMLowPowerMode setPowerMode:%ld", (long)want);
+
         return YES;
     }
     Class c2 = rbq_cls2("_CDBatterySaver",
@@ -336,7 +304,7 @@ static BOOL rbq_lowPowerSet(BOOL on) {
     SEL s2 = NSSelectorFromString(@"setMode:");
     if (rbq_can(bs, s2)) {
         ((void (*)(id, SEL, NSInteger))objc_msgSend)(bs, s2, want);
-        RBLog(@"qc lowpower tier2 _CDBatterySaver setMode:%ld", (long)want);
+
         return YES;
     }
     Class c3 = rbq_cls2("PSLowPowerModeSettingsDetail",
@@ -346,10 +314,10 @@ static BOOL rbq_lowPowerSet(BOOL on) {
     SEL s3 = NSSelectorFromString(@"setEnabled:");
     if (rbq_can(d3, s3)) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(d3, s3, on);
-        RBLog(@"qc lowpower tier3 PSLowPowerModeSettingsDetail setEnabled:%d", (int)on);
+
         return YES;
     }
-    RBLog(@"qc lowpower: no tier available");
+
     return NO;
 }
 
@@ -378,12 +346,9 @@ static BOOL rbq_darkSet(void) {
     SEL sToggle = NSSelectorFromString(@"toggleCurrentStyle");
     if (rbq_can(arb, sToggle)) {
         ((void (*)(id, SEL))objc_msgSend)(arb, sToggle);
-        RBLog(@"qc dark: arbiter.toggleCurrentStyle (tier1)");
+
         return YES;
     }
-    // Warn-only probe so a future iOS rename is diagnosable in one build.
-    RBLog(@"qc dark: toggleCurrentStyle missing, arbiter=%d — probing", (int)(arb != nil));
-    rbq_probe(c, "UIUserInterfaceStyleArbiter", "toggle");
     return NO;
 }
 
@@ -410,11 +375,9 @@ static BOOL rbq_orientSet(BOOL lock) {
     SEL sLock = NSSelectorFromString(lock ? @"lock" : @"unlock");
     if (rbq_can(mgr, sLock)) {
         ((void (*)(id, SEL))objc_msgSend)(mgr, sLock);
-        RBLog(@"qc orient: %s()", lock ? "lock" : "unlock");
+
         return YES;
     }
-    RBLog(@"qc orient: lock/unlock missing (mgr=%d) — probing", (int)(mgr != nil));
-    rbq_probe(object_getClass(mgr), "SBOrientationLockManager", "ock");
     return NO;
 }
 
@@ -427,30 +390,27 @@ static BOOL rbq_orientSet(BOOL lock) {
 // ladder from the vcamx drawer (w2symtrace sys:lock, rounds 716/717/718):
 //  ① C function dlsym ② instance responders Animated ③ lockAndDimDevice…
 //  ⑥ light-only lockUIFromSource as the LAST fallback (that was 716's symptom).
-// Every tier is guarded; the log carries the real before-state plus the exact
-// tier/class that fired, so a device report can be checked without guessing.
+// Every tier is guarded; the first tier that fires returns YES immediately.
 static BOOL rbq_lockScreen(void) {
-    BOOL before = rbq_lockActive();
     SEL selSim  = NSSelectorFromString(@"_simulateLockButtonPress");
     SEL selSimA = NSSelectorFromString(@"_simulateLockButtonPressAnimated:");
     SEL selLD   = NSSelectorFromString(@"lockAndDimDevice");
     SEL selLDD  = NSSelectorFromString(@"lockAndDimDeviceDisconnectingCallIfNecessary:");
 
     Class rSim[12], rSimA[12], rLD[12], rLDD[12];
-    int nSim  = rbq_responders(selSim,  "_simulateLockButtonPress", NO, rSim, 12);
-    int nSimA = rbq_responders(selSimA, "_simulateLockButtonPressAnimated:", NO, rSimA, 12);
-    int nLD   = rbq_responders(selLD,   "lockAndDimDevice", NO, rLD, 12);
-    int nLDD  = rbq_responders(selLDD,  "lockAndDimDeviceDisconnecting", NO, rLDD, 12);
-    RBLog(@"qc lock start before=%d nSim=%d nSimA=%d nLD=%d nLDD=%d",
-          (int)before, nSim, nSimA, nLD, nLDD);
+    int nSim  = rbq_responders(selSim, NO, rSim, 12);
+    int nSimA = rbq_responders(selSimA, NO, rSimA, 12);
+    int nLD   = rbq_responders(selLD, NO, rLD, 12);
+    int nLDD  = rbq_responders(selLDD, NO, rLDD, 12);
+
 
     // ① SHELLX-verified screen-off path: the C function itself, not an ObjC method.
     void *wUI = rbq_dl("/System/Library/PrivateFrameworks/UIKitServices.framework/UIKitServices");
     void *fpSim = wUI ? dlsym(wUI, "_simulateLockButtonPress") : NULL;
-    RBLog(@"qc lock tier1 dlsym=%p", fpSim);
+
     if (fpSim) {
         ((void (*)(void))fpSim)();
-        RBLog(@"qc lock: tier1 C _simulateLockButtonPress()");
+
         return YES;
     }
 
@@ -461,7 +421,7 @@ static BOOL rbq_lockScreen(void) {
         id inst = rbq_instance(c);
         if (rbq_can(inst, selSim)) {
             ((void (*)(id, SEL))objc_msgSend)(inst, selSim);
-            RBLog(@"qc lock: tier2 %s._simulateLockButtonPress()", class_getName(c));
+
             return YES;
         }
     }
@@ -471,7 +431,7 @@ static BOOL rbq_lockScreen(void) {
         id inst = rbq_instance(c);
         if (rbq_can(inst, selSimA)) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(inst, selSimA, YES);
-            RBLog(@"qc lock: tier3 %s._simulateLockButtonPressAnimated:YES", class_getName(c));
+
             return YES;
         }
     }
@@ -481,7 +441,7 @@ static BOOL rbq_lockScreen(void) {
         id inst = rbq_instance(c);
         if (rbq_can(inst, selLD)) {
             ((void (*)(id, SEL))objc_msgSend)(inst, selLD);
-            RBLog(@"qc lock: tier4 %s.lockAndDimDevice()", class_getName(c));
+
             return YES;
         }
     }
@@ -490,7 +450,7 @@ static BOOL rbq_lockScreen(void) {
         id inst = rbq_instance(c);
         if (rbq_can(inst, selLDD)) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(inst, selLDD, YES);
-            RBLog(@"qc lock: tier5 %s.lockAndDimDeviceDisconnectingCallIfNecessary:YES", class_getName(c));
+
             return YES;
         }
     }
@@ -501,15 +461,15 @@ static BOOL rbq_lockScreen(void) {
     SEL lm2 = @selector(lockUIFromSource:withOptions:);
     if (rbq_can(mgr, lm3)) {
         ((void (*)(id, SEL, NSInteger, id, id))objc_msgSend)(mgr, lm3, 1, nil, nil);
-        RBLog(@"qc lock: tier6 light-only lockUIFromSource:1");
+
         return YES;
     }
     if (rbq_can(mgr, lm2)) {
         ((void (*)(id, SEL, NSInteger, id))objc_msgSend)(mgr, lm2, 1, nil);
-        RBLog(@"qc lock: tier6b light-only lockUIFromSource:1");
+
         return YES;
     }
-    RBLog(@"qc lock: no path");
+
     return NO;
 }
 
@@ -534,20 +494,19 @@ static BOOL rbq_recordActive(void) {
 
 static void rbq_recordToggle(void) {
     id rec = rbq_recorderInstance();
-    if (!rec) { RBLog(@"qc record: no RPScreenRecorder"); return; }
+    if (!rec) {  return; }
     SEL sIs = NSSelectorFromString(@"isRecording");
     BOOL on = rbq_can(rec, sIs) ? ((BOOL (*)(id, SEL))objc_msgSend)(rec, sIs) : NO;
     if (on) {
         SEL sStop = NSSelectorFromString(@"stopSystemRecording:");
         if (rbq_can(rec, sStop)) {
             ((void (*)(id, SEL, id))objc_msgSend)(rec, sStop, (id)^(NSError *e) { (void)e; });
-            RBLog(@"qc record: stopSystemRecording:");
+
         } else {
             SEL sStop2 = NSSelectorFromString(@"stopRecordingWithHandler:");
             if (rbq_can(rec, sStop2)) {
                 ((void (*)(id, SEL, id))objc_msgSend)(rec, sStop2, (id)^(NSError *e) { (void)e; });
-                RBLog(@"qc record: stopRecordingWithHandler:");
-            } else RBLog(@"qc record: no stop selector");
+            }
         }
         return;
     }
@@ -555,12 +514,10 @@ static void rbq_recordToggle(void) {
     SEL sStart = NSSelectorFromString(@"startSystemRecordingWithMicrophoneEnabled:handler:");
     if (rbq_can(rec, sFull)) {
         ((void (*)(id, SEL, BOOL, id, BOOL, id))objc_msgSend)(rec, sFull, NO, nil, YES, (id)^(NSError *e) { (void)e; });
-        RBLog(@"qc record: startRecording systemRecording:YES mic:NO");
+
     } else if (rbq_can(rec, sStart)) {
         ((void (*)(id, SEL, BOOL, id))objc_msgSend)(rec, sStart, NO, (id)^(NSError *e) { (void)e; });
-        RBLog(@"qc record: startSystemRecording mic:NO");
-    } else {
-        RBLog(@"qc record: no start selector");
+
     }
 }
 
@@ -596,8 +553,7 @@ static void rbq_mediaMuteToggle(void) {
     BOOL wantMute = !muted;
     if (wantMute && cur > 0.01f) s_qcMediaSaved = cur;
     float target = wantMute ? 0.0f : (s_qcMediaSaved > 0.01f ? s_qcMediaSaved : 0.5f);
-    RBLog(@"qc mediamute start cur=%.2f muted=%d want=%d target=%.2f",
-          cur, (int)muted, (int)wantMute, target);
+
 
     // Primary: vcamx tier ④ — explicit category, writes MEDIA volume no matter
     // which category happens to be active. This is the path 0.6.4 was missing.
@@ -607,8 +563,7 @@ static void rbq_mediaMuteToggle(void) {
     id avc = rbq_get(cAV, NSSelectorFromString(@"sharedAVSystemController"));
     SEL sv = NSSelectorFromString(@"setVolumeTo:forCategory:");
     if (rbq_can(avc, sv)) {
-        BOOL ok = ((BOOL (*)(id, SEL, float, id))objc_msgSend)(avc, sv, target, cat);
-        RBLog(@"qc mediamute: tier1 setVolumeTo:forCategory:%.2f ok=%d", target, (int)ok);
+        ((void (*)(id, SEL, float, id))objc_msgSend)(avc, sv, target, cat);
         return;
     }
     // Fallbacks: vcamx tiers ①②③ — setActiveCategoryVolume: (active category).
@@ -618,28 +573,28 @@ static void rbq_mediaMuteToggle(void) {
           ? ((id (*)(id, SEL))objc_msgSend)(bp, NSSelectorFromString(@"volumeControl")) : nil;
     if (rbq_can(vc, sSetVol)) {
         ((void (*)(id, SEL, float))objc_msgSend)(vc, sSetVol, target);
-        RBLog(@"qc mediamute: tier2 SBMediaController.volumeControl set=%.2f", target);
+
         return;
     }
     id vc2 = rbq_instance(objc_getClass("SBVolumeControl"));
     if (rbq_can(vc2, sSetVol)) {
         ((void (*)(id, SEL, float))objc_msgSend)(vc2, sSetVol, target);
-        RBLog(@"qc mediamute: tier3 SBVolumeControl set=%.2f", target);
+
         return;
     }
     Class rVC[12];
-    int nVC = rbq_responders(sSetVol, "setActiveCategoryVolume:", NO, rVC, 12);
+    int nVC = rbq_responders(sSetVol, NO, rVC, 12);
     if (nVC > 0) {
         const char *prefer[] = {"SBVolumeControl", "SBMediaController", "Volume"};
         Class cc = rbq_pick(rVC, nVC, prefer, 3);
         id inst = rbq_instance(cc);
         if (rbq_can(inst, sSetVol)) {
             ((void (*)(id, SEL, float))objc_msgSend)(inst, sSetVol, target);
-            RBLog(@"qc mediamute: tier4 %s set=%.2f", class_getName(cc), target);
+
             return;
         }
     }
-    RBLog(@"qc mediamute: no path (nVC=%d)", nVC);
+
 }
 
 // Location: vcamx sys:location 720 — CLLocationManager class/instance setter.
@@ -662,14 +617,12 @@ static void rbq_locationToggle(void) {
     BOOL want = !before;
     if (rbq_cancls(c, sSet)) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)((id)c, sSet, want);
-        RBLog(@"qc location: class setter want=%d", (int)want);
+
     } else {
         id inst = c ? [[c alloc] init] : nil;
         if (rbq_can(inst, sSet)) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(inst, sSet, want);
-            RBLog(@"qc location: instance setter want=%d", (int)want);
-        } else {
-            RBLog(@"qc location: no setter (cls=%d)", (int)(c != Nil));
+
         }
     }
 }
@@ -764,8 +717,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
     _styleCorner = corner;
     _styleBorder = border;
     _styleCompact = compact;
-    RBLog(@"qc style apply opacity=%.2f corner=%.0f border=%.0f compact=%d",
-          opacity, corner, border, (int)compact);
+
     self.view = nil;
     self.tiles = nil;
     self.stateLabels = nil;
@@ -790,7 +742,6 @@ static NSUInteger const kRBQTilesPerRow = 3;
     UIImage *img = [UIImage systemImageNamed:kRBQIcons[idx]];
     if (!img) img = [UIImage systemImageNamed:kRBQIconFallbacks[idx]];
     iconView.image = img;
-    if (!img) RBLog(@"qc icon missing idx=%ld name=%@", (long)idx, kRBQIcons[idx]);
     [tile addSubview:iconView];
 
     UILabel *name = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -922,25 +873,17 @@ static NSUInteger const kRBQTilesPerRow = 3;
 - (void)rbTileUp:(UIControl *)sender {
     NSInteger idx = sender.tag - kRBQTileTag;
     if (idx < 0 || idx >= (NSInteger)RBQCount) { [self rbDisarm]; return; }
-    RBLog(@"qc tap idx=%ld name=%@", (long)idx, kRBQNames[idx]);
+
     UIImpactFeedbackGenerator *haptic =
         [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [haptic impactOccurred];
     NSUInteger k = (NSUInteger)idx;
-    BOOL before = rbq_hasPersistentState(k) ? rbq_readState(k) : NO;
     rbq_perform(k);
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        if (rbq_hasPersistentState(k)) {
-            BOOL after = rbq_readState(k);
-            BOOL flipped = (after != before);
-            RBLog(@"qc verify %@ before=%d after=%d %@",
-                  kRBQNames[k], (int)before, (int)after,
-                  flipped ? @"flipped" : @"no-change");
-        }
         [strongSelf refreshStates];
     });
     [self rbDisarm];

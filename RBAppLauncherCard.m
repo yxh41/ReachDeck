@@ -1,5 +1,5 @@
 #import "RBAppLauncherCard.h"
-#import "RBPrivacyCard.h"   // RBLog + shared interaction suppression
+#import "RBPrivacyCard.h"   // shared interaction suppression
 #import <dlfcn.h>             // dlopen/dlsym for SpringBoardServices
 
 static NSInteger const kRBDockRootTag = 0x52444241; // 'RDBA': card root
@@ -106,7 +106,7 @@ static UIImage *rbDockIconImage(NSString *bundleID, CGFloat side) {
         }
     }
     if (!found) {
-        RBLog(@"dock icon none app=%@", bundleID);
+
         return nil;
     }
 
@@ -129,11 +129,11 @@ static UIImage *rbDockIconImage(NSString *bundleID, CGFloat side) {
 //   model -> dockIconListModel -> icons       (newer list-model plumbing)
 static NSArray *rbDockIcons(void) {
     Class cls = NSClassFromString(@"SBIconController");
-    if (!cls) { RBLog(@"dock apps: no SBIconController"); return nil; }
+    if (!cls) {  return nil; }
     id ctrl = [(id)cls sharedInstance];
-    if (!ctrl) { RBLog(@"dock apps: no shared SBIconController"); return nil; }
+    if (!ctrl) {  return nil; }
     id modelObj = [ctrl respondsToSelector:@selector(model)] ? [ctrl model] : nil;
-    if (!modelObj) { RBLog(@"dock apps: no icon model"); return nil; }
+    if (!modelObj) {  return nil; }
     id<RBDockModel> model = (id<RBDockModel>)modelObj;
 
     if ([model respondsToSelector:@selector(rootFolder)]) {
@@ -142,7 +142,7 @@ static NSArray *rbDockIcons(void) {
             id<RBDockList> dock = (id<RBDockList>)[folder dock];
             if (dock && [dock respondsToSelector:@selector(icons)]) {
                 NSArray *icons = [dock icons];
-                RBLog(@"dock apps path=rootFolder count=%lu", (unsigned long)icons.count);
+
                 if (icons.count) return icons;
             }
         }
@@ -151,11 +151,11 @@ static NSArray *rbDockIcons(void) {
         id<RBDockList> dock = (id<RBDockList>)[model dockIconListModel];
         if (dock && [dock respondsToSelector:@selector(icons)]) {
             NSArray *icons = [dock icons];
-            RBLog(@"dock apps path=dockIconListModel count=%lu", (unsigned long)icons.count);
+
             if (icons.count) return icons;
         }
     }
-    RBLog(@"dock apps: no icon list");
+
     return nil;
 }
 
@@ -233,7 +233,7 @@ static RBDockLaunchFn rbDockLaunchFn(void) {
         void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
                          RTLD_LAZY);
         if (h) fn = (RBDockLaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifier");
-        RBLog(@"dock launch handle sbs=%d", (int)(fn != NULL));
+
     });
     return fn;
 }
@@ -248,24 +248,20 @@ static void rbDockLaunch(NSString *bundleID) {
     // Never on the main thread: even the lightweight path is an XPC round trip,
     // and the panel has to stay free to animate away the moment the tile is hit.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        CFTimeInterval t0 = CFAbsoluteTimeGetCurrent();
         RBDockLaunchFn launch = rbDockLaunchFn();
         if (launch) {
             int rc = launch((__bridge CFStringRef)bundleID, false);
-            RBLog(@"dock launch via=sbs app=%@ rc=%d took=%.1fms",
-                  bundleID, rc, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+
             if (rc == 0) return;
         }
         Class cls = NSClassFromString(@"LSApplicationWorkspace");
-        if (!cls) { RBLog(@"dock launch skipped: no LSApplicationWorkspace"); return; }
+        if (!cls) {  return; }
         // Two casts: +defaultWorkspace on a Class-typed receiver would be looked
         // up as a class method of an unrelated type under -Werror, and the BOOL
         // return has to survive, so the receiver goes through bare id first.
         id<RBDockWorkspace> ws = (id<RBDockWorkspace>)[(id)cls defaultWorkspace];
         if (!ws) return;
-        BOOL ok = [ws openApplicationWithBundleID:bundleID];
-        RBLog(@"dock launch via=workspace app=%@ ok=%d took=%.1fms",
-              bundleID, (int)ok, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+        [ws openApplicationWithBundleID:bundleID];
     });
 }
 
@@ -334,7 +330,7 @@ static void rbDockLaunch(NSString *bundleID) {
     NSArray<NSString *> *current = self.customTargets ?: @[];
     if ([incoming isEqualToArray:current]) return;
     self.customTargets = [incoming copy];
-    RBLog(@"dock apps custom applied count=%lu", (unsigned long)incoming.count);
+
     self.view = nil;
     self.headerLabel = nil;
     self.tilesRow = nil;
@@ -355,8 +351,7 @@ static void rbDockLaunch(NSString *bundleID) {
     _styleCorner = corner;
     _styleBorder = border;
     _styleCompact = compact;
-    RBLog(@"dock style apply opacity=%.2f corner=%.0f border=%.0f compact=%d",
-          opacity, corner, border, (int)compact);
+
     self.view = nil;
     self.headerLabel = nil;
     self.tilesRow = nil;
@@ -377,14 +372,13 @@ static void rbDockLaunch(NSString *bundleID) {
             if (![bid isKindOfClass:[NSString class]] || !bid.length) continue;
             if ([cbids containsObject:bid]) continue;
             if (!rbDockAppOnDisk(bid)) {
-                RBLog(@"dock apps custom skip missing=%@", bid);
+
                 continue;
             }
             [cbids addObject:bid];
             [cnames addObject:rbDockDisplayName(bid)];
         }
-        RBLog(@"dock apps custom targets=%lu (%@)",
-              (unsigned long)cbids.count, [cbids componentsJoinedByString:@","]);
+
         self.targets = cbids;
         self.names = cnames;
         [self applyTargets];
@@ -402,8 +396,7 @@ static void rbDockLaunch(NSString *bundleID) {
         [bids addObject:bid];
         [names addObject:rbDockNameForIcon(icon, bid.lastPathComponent)];
     }
-    RBLog(@"dock apps targets=%lu (%@)",
-          (unsigned long)bids.count, [bids componentsJoinedByString:@","]);
+
     self.targets = bids;
     self.names = names;
     [self applyTargets];
@@ -443,8 +436,7 @@ static void rbDockLaunch(NSString *bundleID) {
             iconView.contentMode = UIViewContentModeCenter;
         }
         nameLabel.text = name;
-        RBLog(@"dock tile idx=%lu app=%@ name=%@ icon=%d",
-              (unsigned long)i, bid, name, (int)(icon != nil));
+
     }
 }
 
@@ -464,7 +456,7 @@ static void rbDockLaunch(NSString *bundleID) {
         return;
     }
     NSString *bid = self.targets[(NSUInteger)idx];
-    RBLog(@"dock tap idx=%ld app=%@", (long)idx, bid);
+
     UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [haptic impactOccurred];
     rbDockLaunch(bid);

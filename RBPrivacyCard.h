@@ -5,16 +5,13 @@
 #import <UIKit/UIKit.h>
 #import "RBCardProtocol.h"
 
-// Shared ReachDeck diagnostic logger: writes both syslog and the debug.log
-// plist-dir file, so card-side parsing evidence is visible in the same log the
-// tweak side writes. Implemented in Tweak.xm.
+// Shared interaction-suppression state. Implemented in Tweak.xm.
 //
 // Tweak.xm is compiled as Objective-C++ (clang++) while RBPrivacyCard.m is
-// plain Objective-C (clang), so this symbol MUST have C linkage on both sides.
+// plain Objective-C (clang), so these symbols MUST have C linkage on both sides.
 #ifdef __cplusplus
 extern "C" {
 #endif
-extern void RBLog(NSString * _Nonnull fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 // 0.2.31: row long-press / menu is active. Tweak.xm's deactivateReachability
 // hook suppresses the SYSTEM reachability dismiss while this is YES, otherwise
 // a long hold on a card row collapses Reachability before the menu can be used.

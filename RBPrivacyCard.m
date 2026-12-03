@@ -31,7 +31,6 @@ static RBPrivacyCard *rbActivePrivacyCard = nil; // 0.2.31: for cross-process ca
 // NOTE: do NOT use conformsToProtocol with a locally declared protocol here:
 // SBSensorActivityAttribution never declares conformance to it (0.2.1 fix).
 
-
 @interface RBPrivacyCard ()
 @property (nonatomic, strong) UIView *view;
 @property (nonatomic, strong) UIStackView *contentStack;
@@ -184,7 +183,7 @@ void RBPrivacyCancelInteraction(void) {
     if (!self.expanded) return;
     self.expanded = NO;
     [self rbApplyVisibleRows];
-    RBLog(@"rows collapsed on unmount total=%lu", (unsigned long)self.totalCount);
+
 }
 
 #pragma mark - data ingestion
@@ -225,8 +224,7 @@ void RBPrivacyCancelInteraction(void) {
     NSUInteger before = [self rbEffectiveRowLimit];
     self.availableHeight = height;
     NSUInteger after = [self rbEffectiveRowLimit];
-    RBLog(@"privacy available height=%.0f cap %lu->%lu",
-          height, (unsigned long)before, (unsigned long)after);
+
     if (before == after) return;
     [self rbApplyVisibleRows];
     [self renderRows];
@@ -270,8 +268,7 @@ void RBPrivacyCancelInteraction(void) {
     _styleCorner = corner;
     _styleBorder = border;
     _styleCompact = compact;
-    RBLog(@"style apply opacity=%.2f corner=%.0f border=%.0f compact=%d",
-          opacity, corner, border, (int)compact);
+
     // 0.2.29: the menu sits on the host, not inside self.view, so clearing the
     // card does not remove it automatically.
     [self rbDismissRowMenu:nil];
@@ -302,7 +299,7 @@ void RBPrivacyCancelInteraction(void) {
         if (![obj respondsToSelector:@selector(displayName)] &&
             ![obj respondsToSelector:@selector(bundleIdentifier)] &&
             ![obj respondsToSelector:@selector(activeEntityBundleIdentifier)]) {
-            RBLog(@"attribution skip class=%@ (no name/bundle selectors)", NSStringFromClass([obj class]));
+
             continue;
         }
 
@@ -313,7 +310,7 @@ void RBPrivacyCancelInteraction(void) {
         if ([obj respondsToSelector:@selector(displayName)]) name = [obj performSelector:@selector(displayName)];
         if (!name) name = bundle;
         if (name.length == 0) {
-            RBLog(@"attribution skip class=%@ empty name/bundle", NSStringFromClass([obj class]));
+
             continue;
         }
 
@@ -323,7 +320,7 @@ void RBPrivacyCancelInteraction(void) {
             system = [sysVal isKindOfClass:[NSNumber class]] ? [sysVal boolValue] : NO;
         }
         if (self.hideSystemServices && system) {
-            RBLog(@"attribution skip system class=%@ name=%@", NSStringFromClass([obj class]), name);
+
             continue;
         }
 
@@ -360,11 +357,10 @@ void RBPrivacyCancelInteraction(void) {
             // gating on active made the duration never appear. We keep the
             // first-seen time; the label counts up from here.
             self.activeSince[key] = [NSDate date];
-            RBLog(@"duration start key=%@ active=%d", key, (int)active);
+
         }
 
-        RBLog(@"attribution OK name=%@ bundle=%@ sensor=%lld system=%d active=%d kind=%@",
-              name, bundle, sensor, (int)system, (int)active, kind);
+
 
         NSMutableDictionary *row = merged[key];
         if (!row) {
@@ -420,18 +416,16 @@ void RBPrivacyCancelInteraction(void) {
 
     self.allRows = [out copy];
     [self rbApplyVisibleRows];
-    RBLog(@"ingest rows=%lu from attrs=%lu hidden=%lu total=%lu expanded=%d",
-          (unsigned long)self.rows.count, (unsigned long)attributions.count,
-          (unsigned long)self.hiddenCount, (unsigned long)self.totalCount, (int)self.expanded);
+
     [self renderRows];
 }
 
 #pragma mark - row actions
 
 - (void)rbOpenApp:(UITapGestureRecognizer *)gesture {
-    RBLog(@"row tap fired");
+
     NSString *bundle = objc_getAssociatedObject(gesture, &kRBRowAssociationKey);
-    if (bundle.length == 0) { RBLog(@"row tap skipped: no bundle"); return; }
+    if (bundle.length == 0) {  return; }
     [self rbCollapseAndLaunchBundle:bundle];
 }
 
@@ -454,10 +448,10 @@ void RBPrivacyCancelInteraction(void) {
     id mgr = mgrCls ? [mgrCls performSelector:@selector(sharedInstance)] : nil;
     if (mgr && [mgr respondsToSelector:@selector(deactivateReachability)]) {
         [mgr performSelector:@selector(deactivateReachability)];
-        RBLog(@"collapse: deactivateReachability");
+
     }
     NSString *pending = [bundle copy];
-    RBLog(@"tap deferred launch bundle=%@ delay=0.45", bundle);
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self performLaunchForBundle:pending];
@@ -465,7 +459,7 @@ void RBPrivacyCancelInteraction(void) {
 }
 
 - (void)performLaunchForBundle:(NSString *)bundle {
-    RBLog(@"deferred launch firing bundle=%@", bundle);
+
 
     // 0.2.11 root cause (from the 0.2.10 probe): reachability was ALREADY active=0
     // at +0.1s and stayed 0 through +2.0s, yet ok=0 and the app took seconds.
@@ -518,14 +512,10 @@ void RBPrivacyCancelInteraction(void) {
     if (sbApp && uiCtrl && [uiCtrl respondsToSelector:switcherSel]) {
         @try {
             ((void (*)(id, SEL, id))objc_msgSend)(uiCtrl, switcherSel, sbApp);
-            RBLog(@"open via switcher activation bundle=%@ sbApp=%d", bundle, (int)(sbApp != nil));
+
         } @catch (NSException *ex) {
-            RBLog(@"open switcher threw %@", NSStringFromClass([ex class]));
+
         }
-    } else {
-        RBLog(@"open switcher skip app=%d ui=%d sel=%d",
-              (int)(sbApp != nil), (int)(uiCtrl != nil),
-              (int)(uiCtrl && [uiCtrl respondsToSelector:switcherSel]));
     }
 
     // 0.2.16: 0.2.15 field log proved iOS 16 has NO
@@ -547,8 +537,7 @@ void RBPrivacyCancelInteraction(void) {
                 }
             }
             free(mlist);
-            RBLog(@"probe SBUIController methods=%u activation=%@",
-                  mcount, [hits componentsJoinedByString:@","]);
+
         }
     });
 
@@ -570,14 +559,10 @@ void RBPrivacyCancelInteraction(void) {
         @try {
             void (^noop)(void) = ^{};
             ((void (*)(id, SEL, id, id, id))objc_msgSend)(fbsSvc, fbsSel, bundle, @{}, noop);
-            RBLog(@"open via FBSSystemService bundle=%@ svc=%d", bundle, (int)(fbsSvc != nil));
+
         } @catch (NSException *ex) {
-            RBLog(@"open FBS threw %@", NSStringFromClass([ex class]));
+
         }
-    } else {
-        RBLog(@"open FBS skip cls=%d svc=%d sel=%d",
-              (int)(fbsCls != nil), (int)(fbsSvc != nil),
-              (int)(fbsSvc && [fbsSvc respondsToSelector:fbsSel]));
     }
 
     SEL activateSel = sel_registerName("activateApplication:fromIcon:location:activationSettings:actions:");
@@ -598,15 +583,8 @@ void RBPrivacyCancelInteraction(void) {
             // 0.2.14: DO NOT short-circuit here. Field log showed activate5 runs
             // (argc=7) but does NOT bring the app forward -- setting launched=YES
             // skipped the LS path that actually worked in 0.2.7~0.2.12. Fire both.
-            RBLog(@"open via SBUIController activate5 bundle=%@ sbApp=%d argc=%lu",
-                  bundle, (int)(sbApp != nil), (unsigned long)[sig numberOfArguments]);
-        } else {
-            RBLog(@"open SBUIController no signature");
+
         }
-    } else {
-        RBLog(@"open SBUIController skip app=%d ui=%d sel=%d",
-              (int)(sbApp != nil), (int)(uiCtrl != nil),
-              (int)(uiCtrl && [uiCtrl respondsToSelector:activateSel]));
     }
 
     // Path B: LSApplicationWorkspace openApplicationWithBundleID: -- the ONLY
@@ -624,10 +602,10 @@ void RBPrivacyCancelInteraction(void) {
     Class lsCls = objc_getClass("LSApplicationWorkspace");
     LSApplicationWorkspace *ls = (LSApplicationWorkspace *)[lsCls performSelector:@selector(defaultWorkspace)];
     if ([ls respondsToSelector:@selector(openApplicationWithBundleID:)]) {
-        RBLog(@"open app LS dispatched bundle=%@ activateTried=%d", bundle, (int)activateTried);
+
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             BOOL ok = [ls openApplicationWithBundleID:bundle];
-            RBLog(@"open app LS returned bundle=%@ ok=%d", bundle, (int)ok);
+
         });
     }
 
@@ -668,7 +646,7 @@ void RBPrivacyCancelInteraction(void) {
             st = [NSString stringWithFormat:@"%@-threw", k];
         }
     }
-    RBLog(@"launch pulse #%ld bundle=%@ state=%@", (long)n, bundle, st);
+
     if (n >= 12) { [timer invalidate]; rbPulseCount = 0; rbPulseTimer = nil; }
 }
 
@@ -682,7 +660,7 @@ void RBPrivacyCancelInteraction(void) {
         // finger is still down -- before the Ended menu ever shows. Suppress from
         // here so the sheet cannot collapse under a held row.
         rbPrivacyInteractionActive = YES;
-        RBLog(@"row longpress fired");
+
         return; // show on Ended only, after the finger is lifted.
     }
     if (gesture.state == UIGestureRecognizerStateCancelled ||
@@ -695,7 +673,7 @@ void RBPrivacyCancelInteraction(void) {
     NSDictionary *row = objc_getAssociatedObject(gesture, &kRBLongPressRowKey);
     NSString *bundle = row[@"bundle"] ?: @"";
     NSString *name = row[@"name"] ?: @"";
-    if (row.count == 0) { rbPrivacyInteractionActive = NO; RBLog(@"row menu skipped: no row context"); return; }
+    if (row.count == 0) { rbPrivacyInteractionActive = NO;  return; }
 
     [self rbDismissRowMenu:nil];
     // rbDismissRowMenu clears the flag (correct for outside-tap and item-tap),
@@ -719,8 +697,7 @@ void RBPrivacyCancelInteraction(void) {
         host = host.superview;
     }
     if (!host) host = self.view;
-    RBLog(@"row menu host=%@ h=%.0f", NSStringFromClass([host class]),
-          (double)CGRectGetHeight(host.bounds));
+
     CGRect anchor = [gesture.view convertRect:gesture.view.bounds toView:host];
     CGFloat x = CGRectGetMidX(anchor) - menuW / 2.0;
     x = MAX(8.0, MIN(x, CGRectGetWidth(host.bounds) - menuW - 8.0));
@@ -769,8 +746,7 @@ void RBPrivacyCancelInteraction(void) {
     [host addSubview:menu];
     self.menuOverlay = overlay;
     self.menuView = menu;
-    RBLog(@"row menu show key=%@ items=%lu", bundle.length ? bundle : name,
-          (unsigned long)titles.count);
+
 
     // 0.2.32: auto-close after 8s. Field log 0.2.31 showed the suppress flag
     // stuck at YES when a shown menu was never tapped (ScreenshotShell /
@@ -782,7 +758,7 @@ void RBPrivacyCancelInteraction(void) {
                    dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.menuView != shownMenu) return;
-        RBLog(@"row menu auto-close timeout");
+
         [strongSelf rbDismissRowMenu:nil];
     });
 }
@@ -795,7 +771,7 @@ void RBPrivacyCancelInteraction(void) {
     [self.menuOverlay removeFromSuperview];
     self.menuView = nil;
     self.menuOverlay = nil;
-    RBLog(@"row menu dismiss");
+
 }
 
 - (void)rbMenuTapped:(UIButton *)button {
@@ -805,21 +781,21 @@ void RBPrivacyCancelInteraction(void) {
     NSString *name = row[@"name"] ?: @"";
     NSString *key = bundle.length ? bundle : name;
     NSInteger idx = button.tag;
-    RBLog(@"row menu action=%ld key=%@", (long)idx, key);
+
     [self rbDismissRowMenu:nil];
 
     switch (idx) {
         case 0: {
             if (bundle.length == 0) break;
             [UIPasteboard generalPasteboard].string = bundle;
-            RBLog(@"copy bundle=%@", bundle);
+
             [self rbShowCopiedToast:bundle];
             break;
         }
         case 1: {
             if (name.length == 0) break;
             [UIPasteboard generalPasteboard].string = name;
-            RBLog(@"copy app name=%@", name);
+
             [self rbShowCopiedToast:name];
             break;
         }
@@ -837,7 +813,7 @@ void RBPrivacyCancelInteraction(void) {
                                  name, row[@"kind"] ?: @"传感器", state,
                                  duration.length ? duration : @"无时长", bundle];
             [UIPasteboard generalPasteboard].string = summary;
-            RBLog(@"copy summary key=%@", key);
+
             [self rbShowCopiedToast:summary];
             break;
         }
@@ -852,7 +828,7 @@ void RBPrivacyCancelInteraction(void) {
 // accepts only tagged row/menu views.
 - (void)rbShowCopiedToast:(NSString *)bundle {
     UIView *root = self.view;
-    if (!root) { RBLog(@"copy toast skipped: no card view"); return; }
+    if (!root) {  return; }
 
     if (!self.toastLabel || self.toastLabel.superview != root) {
         UILabel *toast = [[UILabel alloc] init];
@@ -885,7 +861,7 @@ void RBPrivacyCancelInteraction(void) {
     (void)bundle;
     NSString *text = @"已复制";
     self.toastLabel.text = text;
-    RBLog(@"copy toast show text=%@", text);
+
 
     [UIView animateWithDuration:0.18 animations:^{
         self.toastLabel.alpha = 1.0;
@@ -945,7 +921,7 @@ void RBPrivacyCancelInteraction(void) {
                 // without spamming the log every second.
                 if (text.length && rbDurationShowLogged < 5) {
                     rbDurationShowLogged++;
-                    RBLog(@"duration label key=%@ text=%@", key, text);
+
                 }
             }
             break;
@@ -1135,7 +1111,7 @@ void RBPrivacyCancelInteraction(void) {
     // Arm before SpringBoard's dismiss gesture sees this touch. The field log
     // showed deactivate firing 40-100ms BEFORE the tap's touchUpInside.
     rbPrivacyInteractionActive = YES;
-    RBLog(@"rows expand touch down");
+
 }
 
 - (void)rbExpansionTouchUp:(UIControl *)sender {
@@ -1146,8 +1122,7 @@ void RBPrivacyCancelInteraction(void) {
     }
     self.expanded = !self.expanded;
     [self rbApplyVisibleRows];
-    RBLog(@"rows expand=%d total=%lu visible=%lu",
-          (int)self.expanded, (unsigned long)self.totalCount, (unsigned long)self.rows.count);
+
     [self renderRows];
 
     // Keep suppression briefly after touchUp: SpringBoard can deliver its
@@ -1165,7 +1140,7 @@ void RBPrivacyCancelInteraction(void) {
 - (void)rbExpansionTouchCancel:(UIControl *)sender {
     (void)sender;
     if (!self.menuView) rbPrivacyInteractionActive = NO;
-    RBLog(@"rows expand touch cancel");
+
 }
 
 - (UIView *)rowViewFor:(NSDictionary *)row {

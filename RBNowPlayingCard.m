@@ -1,5 +1,5 @@
 #import "RBNowPlayingCard.h"
-#import "RBPrivacyCard.h"   // RBLog + shared interaction suppression
+#import "RBPrivacyCard.h"   // shared interaction suppression
 #import <CoreFoundation/CoreFoundation.h>
 #import <math.h>
 #import <dlfcn.h>
@@ -56,7 +56,7 @@ static void *rbMediaRemoteHandle(void) {
     // Absolute system path: roothide only redirects /var/jb, so this is the real
     // framework even on a roothide jailbreak.
     handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY);
-    RBLog(@"nowplaying mediaRemote handle=%d", (int)(handle != NULL));
+
     return handle;
 }
 
@@ -120,7 +120,7 @@ static RBLaunchFn rbLaunchFn(void) {
         void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
                          RTLD_LAZY);
         if (h) fn = (RBLaunchFn)dlsym(h, "SBSLaunchApplicationWithIdentifier");
-        RBLog(@"nowplaying launch handle sbs=%d", (int)(fn != NULL));
+
     });
     return fn;
 }
@@ -131,17 +131,15 @@ static void rbOpenApp(NSString *bundleID) {
     // over XPC, and the panel has to stay free to animate away the instant the
     // button is tapped -- whatever the target app does next is its own business.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        CFTimeInterval t0 = CFAbsoluteTimeGetCurrent();
         RBLaunchFn launch = rbLaunchFn();
         if (launch) {
             int rc = launch((__bridge CFStringRef)bundleID, false);
-            RBLog(@"nowplaying launch via=sbs app=%@ rc=%d took=%.1fms",
-                  bundleID, rc, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+
             if (rc == 0) return;
         }
         Class cls = NSClassFromString(@"LSApplicationWorkspace");
         if (!cls) {
-            RBLog(@"nowplaying launch skipped: no LSApplicationWorkspace");
+
             return;
         }
         // Two casts, both load-bearing under -Werror: sending +defaultWorkspace
@@ -152,8 +150,7 @@ static void rbOpenApp(NSString *bundleID) {
         id<RBAppLaunching> ws = (id<RBAppLaunching>)[(id)cls defaultWorkspace];
         if (!ws) return;
         BOOL ok = [ws openApplicationWithBundleID:bundleID];
-        RBLog(@"nowplaying launch via=workspace app=%@ ok=%d took=%.1fms",
-              bundleID, (int)ok, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
+
     });
 }
 
@@ -220,8 +217,7 @@ static BOOL rbAppInstalled(NSString *bundleID) {
     BOOL onDisk = (url.path.length == 0)
         ? YES
         : [[NSFileManager defaultManager] fileExistsAtPath:url.path];
-    RBLog(@"nowplaying app probe app=%@ hasState=%d state=%d hasURL=%d onDisk=%d",
-          bundleID, (int)hasState, (int)stateInstalled, (int)hasURL, (int)onDisk);
+
     return stateInstalled && onDisk;
 }
 
@@ -268,10 +264,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     if ([UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:)]) {
         UIImage *img = [UIImage _applicationIconImageForBundleIdentifier:bundleID format:2];
         if (rbImageHasContent(img)) return img;
-        RBLog(@"nowplaying icon uikit empty app=%@ size=%.0fx%.0f cg=%d",
-              bundleID, img.size.width, img.size.height, (int)(img.CGImage != NULL));
-    } else {
-        RBLog(@"nowplaying app icon unavailable: selector missing");
+
     }
     // Path 2: the icon PNG straight out of LaunchServices. This is what covers
     // the bundles UIKit declines to render -- system apps in particular, which is
@@ -288,13 +281,12 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         if (data.length) {
             UIImage *img = [UIImage imageWithData:data];
             if (rbImageHasContent(img)) {
-                RBLog(@"nowplaying icon proxy app=%@ bytes=%lu",
-                      bundleID, (unsigned long)data.length);
+
                 return img;
             }
         }
     }
-    RBLog(@"nowplaying icon none app=%@", bundleID);
+
     return nil;
 }
 
@@ -577,8 +569,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     _styleCorner = corner;
     _styleBorder = border;
     _styleCompact = compact;
-    RBLog(@"nowplaying style apply opacity=%.2f corner=%.0f border=%.0f compact=%d",
-          opacity, corner, border, (int)compact);
+
     [self rbStopTick];
     self.view = nil;
     self.headerLabel = nil;
@@ -607,7 +598,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbFetch {
     RBNPGetInfoFn getInfo = rbNPGetInfo();
     if (!getInfo) {
-        RBLog(@"nowplaying fetch skipped: no MediaRemote");
+
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -649,7 +640,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbFetchSourceApp {
     RBNPGetClientFn getClient = rbNPGetClient();
     if (!getClient) {
-        RBLog(@"nowplaying source skipped: no MRMediaRemoteGetNowPlayingClient");
+
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -671,8 +662,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 }
 
 - (void)rbApplySourceApp:(NSString *)bundleID {
-    BOOL changed = !((bundleID.length == 0 && self.sourceBundleID.length == 0) ||
-                     [bundleID isEqualToString:self.sourceBundleID]);
     self.sourceBundleID = bundleID;
     // The client query can land before the first rbView access; buildView
     // re-applies whatever is stored here, so bailing now loses nothing.
@@ -680,7 +669,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     if (bundleID.length == 0) {
         self.appIconView.image = nil;
         self.appIconView.hidden = YES;
-        if (changed) RBLog(@"nowplaying source app=none");
         return;
     }
     UIImage *icon = rbAppIcon(bundleID);
@@ -698,7 +686,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         self.appIconView.tintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
     }
     self.appIconView.hidden = NO;
-    if (changed) RBLog(@"nowplaying source app=%@ realIcon=%d", bundleID, (int)(icon != nil));
 }
 
 - (void)rbApplyTitle:(NSString *)title artist:(NSString *)artist
@@ -709,8 +696,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     self.elapsed = elapsed;
     self.playing = playing;
     self.hasMedia = (title.length > 0);
-    RBLog(@"nowplaying state media=%d playing=%d elapsed=%.0f duration=%.0f",
-          (int)self.hasMedia, (int)playing, elapsed, duration);
+
     // A seek is only done once the system says so. Playing media drifts forward
     // while the read-back is in flight, hence the deliberately loose 8s window.
     // 🔴 0.4.9: a read-back that disagrees is only a refusal if it is OLD. When
@@ -723,18 +709,16 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         double age = [NSDate timeIntervalSinceReferenceDate] - self.seekStartedAt;
         if (fabs(elapsed - want) <= 8.0) {
             self.pendingSeekTarget = -1;
-            RBLog(@"nowplaying seek confirmed want=%.0f got=%.0f", want, elapsed);
+
         } else if (age < 1.2) {
             // Keep the optimistic position and stay pending: the 0.6s re-fetch
             // is the one that carries the truth. Without the deadline a genuine
             // refusal would never surface, so age retires the hope after 1.2s.
             self.elapsed = want;
-            RBLog(@"nowplaying seek pending want=%.0f got=%.0f age=%.2f",
-                  want, elapsed, age);
+
         } else {
             self.pendingSeekTarget = -1;
-            RBLog(@"nowplaying seek ignored want=%.0f got=%.0f age=%.2f",
-                  want, elapsed, age);
+
         }
     }
     [self rbUpdateLabels];
@@ -822,14 +806,14 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         if (!strongSelf) return;
         [strongSelf rbTick];
     }];
-    RBLog(@"nowplaying tick start");
+
 }
 
 - (void)rbStopTick {
     if (!self.tickTimer) return;
     [self.tickTimer invalidate];
     self.tickTimer = nil;
-    RBLog(@"nowplaying tick stop");
+
 }
 
 - (void)rbTick {
@@ -862,11 +846,11 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbSendCommand:(int)command label:(NSString *)label {
     RBNPSendFn send = rbNPSendCommand();
     if (!send) {
-        RBLog(@"nowplaying send skipped: no MediaRemote");
+
         return;
     }
     Boolean ok = send(command, NULL);
-    RBLog(@"nowplaying send cmd=%d ok=%d (%@)", command, (int)ok, label);
+
     // MediaRemote answers asynchronously, so re-read a beat later instead of
     // flipping local state and hoping it agrees.
     __weak typeof(self) weakSelf = self;
@@ -900,7 +884,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     self.transportSeq += 1;
     NSUInteger seq = self.transportSeq;
     int cmd = want ? kRBCmdPlay : kRBCmdPause;
-    RBLog(@"nowplaying transport want=%d", (int)want);
+
     [self rbSendCommand:cmd label:(want ? @"play" : @"pause")];
 
     __weak typeof(self) weakSelf = self;
@@ -911,7 +895,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         // A newer tap owns the button now; this check is stale.
         if (strongSelf.transportSeq != seq) return;
         if (strongSelf.playing == want) return;
-        RBLog(@"nowplaying transport retry want=%d got=%d", (int)want, (int)strongSelf.playing);
+
         [strongSelf rbSendCommand:cmd label:@"retry"];
     });
 }
@@ -937,7 +921,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     // Same rule as the transport buttons: arm before the dismiss callback can
     // land, which on a drag happens long before any touch-up.
     RBPrivacyArmInteraction();
-    RBLog(@"nowplaying scrub down");
+
 }
 
 - (void)rbScrubChanged:(RBNPScrubber *)sender {
@@ -959,7 +943,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     self.scrubbing = NO;
     [self rbUpdateLabels];
     [self rbScheduleDisarm];
-    RBLog(@"nowplaying scrub cancel");
+
 }
 
 - (void)rbScrubEnded:(RBNPScrubber *)sender {
@@ -972,7 +956,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     }
     double target = self.duration * sender.fraction;
     [self rbHaptic:UIImpactFeedbackStyleRigid];
-    RBLog(@"nowplaying scrub end fraction=%.3f target=%.0f", sender.fraction, target);
+
     [self rbSeekTo:target];
     [self rbScheduleDisarm];
 }
@@ -980,7 +964,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbSeekTo:(double)seconds {
     RBNPSendFn send = rbNPSendCommand();
     if (!send) {
-        RBLog(@"nowplaying seek skipped: no MediaRemote");
+
         return;
     }
     if (!isfinite(seconds) || seconds < 0) seconds = 0;
@@ -988,7 +972,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 
     NSDictionary *info = @{ kRBOptionPlaybackPosition: @(seconds) };
     Boolean ok = send(kRBCmdSeekToPlaybackPosition, (__bridge CFDictionaryRef)info);
-    RBLog(@"nowplaying seek to=%.1f ok=%d", seconds, (int)ok);
+
 
     // Optimistic on purpose: the bar has to stay where the finger left it. The
     // read-back a beat later is the truth, and rbApplyTitle: compares the two so
@@ -1024,7 +1008,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     // A medium tap, distinct from the light one a track change makes: the only
     // feedback that a hold did something is this and the bar jumping.
     [self rbHaptic:UIImpactFeedbackStyleMedium];
-    RBLog(@"nowplaying nudge delta=%.0f from=%.0f to=%.0f", delta, from, target);
+
     [self rbSeekTo:target];
     // 🔴 0.4.8 FIX: no -rbScheduleDisarm here. It used to disarm 0.35s after the
     // seek, but recognition alone burns 0.5s and the finger usually stays down
@@ -1058,7 +1042,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         // Re-arm explicitly: the button's touchDown already did it, but a card
         // rebuild between the two can have cleared the flag.
         RBPrivacyArmInteraction();
-        RBLog(@"nowplaying hold begin %@ gen=%lu", label, (unsigned long)generation);
+
         [self rbNudgeBy:delta];
 
         // Failsafe. If the card is rebuilt mid-hold the recogniser is torn down
@@ -1073,7 +1057,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
             if (!strongSelf || strongSelf.holdGeneration != generation) return;
             if (!strongSelf.holdActive) return;
             strongSelf.holdActive = NO;
-            RBLog(@"nowplaying hold failsafe disarm gen=%lu", (unsigned long)generation);
+
             [strongSelf rbScheduleDisarm];
         });
         return;
@@ -1091,7 +1075,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     self.holdActive = NO;
     // The hold is over, so any failsafe still queued for it is moot.
     self.holdGeneration += 1;
-    RBLog(@"nowplaying hold end %@ state=%ld", label, (long)sender.state);
+
     [self rbScheduleDisarm];
 }
 
@@ -1110,7 +1094,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     // The whole reason Reachability exists is that the top of the screen is out
     // of reach; the empty card should be a way into music, not a dead end -- and
     // into the app the user actually listens with, not the one we guessed.
-    RBLog(@"nowplaying open target idx=%ld app=%@", (long)idx, bundleID);
+
     rbOpenApp(bundleID);
     [self rbScheduleDisarm];
 }
@@ -1120,7 +1104,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 - (void)rbTouchDown:(UIControl *)sender {
     (void)sender;
     RBPrivacyArmInteraction();
-    RBLog(@"nowplaying touch down");
+
 }
 
 - (void)rbTouchCancel:(UIControl *)sender {
@@ -1431,8 +1415,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         // Self-evidence: which tiles got a real icon, and which one did not, so a
         // report can be matched to a tile position without guessing which apps
         // are installed.
-        RBLog(@"nowplaying empty tile idx=%lu app=%@ icon=%d",
-              (unsigned long)i, targets[i], (int)(icon != nil));
+
         [b addTarget:self action:@selector(rbOpenTargetTapped:)
     forControlEvents:UIControlEventTouchUpInside];
         [b addTarget:self action:@selector(rbTouchDown:)
@@ -1447,8 +1430,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     }
     self.openApps = apps;
     [empty addArrangedSubview:apps];
-    RBLog(@"nowplaying empty targets=%lu (%@)", (unsigned long)targets.count,
-          [targets componentsJoinedByString:@","]);
+
 
     // A style change rebuilds the whole view; the card must not forget what is
     // playing just because the outline width moved. State lives in the card,

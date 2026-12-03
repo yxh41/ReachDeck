@@ -1,5 +1,5 @@
 #import "RBClipboardCard.h"
-#import "RBPrivacyCard.h"   // RBLog + shared interaction suppression
+#import "RBPrivacyCard.h"   // shared interaction suppression
 #import <objc/runtime.h>    // associated object: row index
 
 static NSInteger const kRBClipboardTag = 0x52444235; // 'RDB5': clipboard card root

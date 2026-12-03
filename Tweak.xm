@@ -1,7 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
-#import <stdarg.h>
 #import <stdlib.h>
 #import <string.h>
 #import "RBCardProtocol.h"
@@ -10,66 +9,6 @@
 #import "RBNowPlayingCard.h"
 #import "RBAppLauncherCard.h"
 #import "RBQuickControlsCard.h"
-
-// Diagnostic log (0.0.3+): ASCII-only strings so they survive toolchain string
-// handling; mirrored to syslog and a plist-dir file the user can send us.
-// Foundation-only — never reaches UIKit, so it stays safe inside %ctor.
-static NSString *RBLogPath(void) {
-    NSString *a = @"/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.debug.log";
-    NSString *b = @"/var/jb/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.debug.log";
-    return [[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/Library/Preferences"] ? a : b;
-}
-#ifdef __cplusplus
-extern "C"
-#endif
-void RBLog(NSString * _Nonnull fmt, ...) {
-    va_list args; va_start(args, fmt);
-    NSString *body = [[NSString alloc] initWithFormat:fmt arguments:args];
-    va_end(args);
-    // 0.2.17: relative ms since process start, so the 5s gap can be localized.
-    static CFAbsoluteTime t0 = 0;
-    if (t0 == 0) t0 = CFAbsoluteTimeGetCurrent();
-    long ms = (long)((CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
-    NSString *msg = [NSString stringWithFormat:@"+%ldms %@", ms, body];
-    NSLog(@"[ReachDeck] %@", msg);
-    NSString *line = [msg stringByAppendingString:@"\n"];
-    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:RBLogPath()];
-    if (fh) { [fh seekToEndOfFile]; [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; [fh closeFile]; }
-    else { [line writeToFile:RBLogPath() atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
-}
-static void RBLogReset(void) {
-    [@"" writeToFile:RBLogPath() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-}
-
-// Self-evidence helpers: dump real class names containing "Reachability" and a
-// class's ivar list. Called only from %ctor; no behavior change.
-static void RBDumpReachabilityClasses(void) {
-    int n = objc_getClassList(NULL, 0);
-    if (n <= 0) return;
-    Class *classes = (Class *)malloc(sizeof(Class) * (size_t)n);
-    if (!classes) return;
-    n = objc_getClassList(classes, n);
-    NSMutableString *hits = [NSMutableString string];
-    for (int i = 0; i < n; i++) {
-        const char *nm = class_getName(classes[i]);
-        if (nm && strstr(nm, "Reachability")) [hits appendFormat:@"%s ", nm];
-    }
-    free(classes);
-    RBLog(@"reachability classes: %@", hits);
-}
-static void RBDumpIvars(const char *clsName) {
-    Class cls = objc_getClass(clsName);
-    if (!cls) { RBLog(@"ivars %s: CLASS MISSING", clsName); return; }
-    unsigned int count = 0;
-    Ivar *ivars = class_copyIvarList(cls, &count);
-    NSMutableString *s = [NSMutableString string];
-    for (unsigned int i = 0; i < count; i++) {
-        const char *nm = ivar_getName(ivars[i]);
-        if (nm) [s appendFormat:@"%s ", nm];
-    }
-    free(ivars);
-    RBLog(@"ivars %s: %@", clsName, s);
-}
 
 // ============================================================================
 // ReachDeck — pluggable HUD for the Reachability window's empty half.
@@ -177,7 +116,7 @@ static void RBPrivacyArmCardRegion(void) {
     RBPrivacyArmInteraction();
     NSUInteger gen = ++rbCardArmGeneration;
     static NSUInteger logged = 0;
-    if (logged < 4) { RBLog(@"card region arm gen=%lu", (unsigned long)gen); logged++; }
+    if (logged < 4) {  logged++; }
     // 0.5s covers the system's ~236ms dismiss callback with margin, but still
     // lets a deliberate swipe-down (which starts OFF any card) close normally.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
@@ -220,9 +159,7 @@ static void RBRebuildCards(void) {
         }
     }
     rbCards = [cards copy];
-    RBLog(@"rebuild cards dockapps=%d custom=%lu quick=%d privacy=%d nowplaying=%d clipboard=%d hideSys=%d bottom=%d count=%lu",
-          rbCardDockApps, (unsigned long)rbCustomApps.count, rbCardQuick, rbCardPrivacy, rbCardNowPlaying,
-          rbCardClipboard, rbHideSystemServices, rbCardAtBottom, (unsigned long)rbCards.count);
+
 }
 
 // 0.6.6: order the enabled cards. First come the identifiers the user placed
@@ -248,9 +185,7 @@ static NSArray<id<RBCard>> *RBSortedCards(void) {
         return [@(a.rbPriority) compare:@(b.rbPriority)];
     }];
     [out addObjectsFromArray:rest];
-    RBLog(@"sort cards explicit=%lu total=%lu first=%@",
-          (unsigned long)(rbCardOrder.count), (unsigned long)out.count,
-          out.count ? [out[0] rbIdentifier] : @"none");
+
     return [out copy];
 }
 
@@ -323,10 +258,8 @@ static void RBReloadSettings(void) {
     // Rebuild in place while reachability is up; otherwise the next appear does it.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (rbLiveController && rbTopEffect) {
-            RBLog(@"reload: remount on %@ bottom=%d", NSStringFromClass([rbTopEffect class]), (int)rbCardAtBottom);
+
             [rbLiveController performSelector:@selector(addRBContainer)];
-        } else {
-            RBLog(@"reload: no active reachability, apply on next appear");
         }
     });
 }
@@ -478,7 +411,7 @@ static void RBReloadSettings(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    RBLog(@"viewWillAppear fired");
+
     rbLiveController = self;
     // THE missing step in 0.0.4-0.1.4, copied verbatim from ReachPlayer 2.6:
     // without this notification _topWallpaperEffectView stays at y == -749
@@ -486,16 +419,14 @@ static void RBReloadSettings(void) {
     SBReachabilityManager *mgr = [%c(SBReachabilityManager) sharedInstance];
     if ([mgr respondsToSelector:@selector(_notifyObserversReachabilityYOffsetDidChange)]) {
         [mgr _notifyObserversReachabilityYOffsetDidChange];
-        RBLog(@"viewWillAppear notified Y offset change");
-    } else {
-        RBLog(@"viewWillAppear manager lacks _notifyObserversReachabilityYOffsetDidChange");
+
     }
     [self addRBContainer];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (!rbContainer) { RBLog(@"viewDidAppear: remount"); [self addRBContainer]; }
+    if (!rbContainer) {  [self addRBContainer]; }
     // 0.3.1: first moment the host is guaranteed to be inside a window, so the
     // safe-area conversion is meaningful. The 0.45s re-measure after mount only
     // runs from addRBContainer, which may have fired before the animation.
@@ -534,23 +465,19 @@ static void RBReloadSettings(void) {
 
 %new
 - (void)addRBContainer {
-    RBLog(@"addRBContainer enter enabled=%d cards=%lu", rbEnabled, (unsigned long)rbCards.count);
-    if (!rbEnabled) { RBLog(@"addRBContainer bail: disabled"); return; }
+
+    if (!rbEnabled) {  return; }
     if (!rbCards) RBRebuildCards();
-    if (rbCards.count == 0) { RBLog(@"addRBContainer bail: no cards"); return; }
+    if (rbCards.count == 0) {  return; }
 
     UIView *bg = self.view;
-    if (![bg isKindOfClass:[UIView class]]) { RBLog(@"addRBContainer bail: no bg"); return; }
+    if (![bg isKindOfClass:[UIView class]]) {  return; }
 
     // Exact mount point from ReachPlayer 2.6: _topWallpaperEffectView. It is the
     // surface that fills the exposed band; bg / windows / self-made windows are not.
     UIView *topEffect = MSHookIvar<UIView *>(bg, "_topWallpaperEffectView");
-    RBLog(@"addRBContainer topEffect=%@ frame=%@ bounds=%@ win=%d",
-          NSStringFromClass([topEffect class]),
-          topEffect ? NSStringFromCGRect(topEffect.frame) : @"(nil)",
-          topEffect ? NSStringFromCGRect(topEffect.bounds) : @"(nil)",
-          (int)(topEffect.window != nil));
-    if (!topEffect) { RBLog(@"addRBContainer bail: no topEffect"); return; }
+
+    if (!topEffect) {  return; }
     rbTopEffect = topEffect;
     // The wallpaper effect host is normally non-interactive; without this the
     // window hitTest bridge below cannot reach our card rows.
@@ -755,9 +682,7 @@ static void RBReloadSettings(void) {
         // Self-evidence for the 0.3.5 geometry: these are the exact values the
         // band, the shade and the pill were built with, so a report can be
         // checked without guessing what the sliders were set to.
-        RBLog(@"stack rear band h=%.1f inset=8 offset=%.0f alpha=%.2f border=%.1f pill=%.2f pill=lead+14 w=84 h=15 shade=grad",
-              (kRBPeekOffset + 0.5), kRBPeekOffset, rbStyleOpacity,
-              rear.layer.borderWidth, pillAlpha);
+
 
         // 0.4.0: page dots on the right of the band, mirroring the pill on the
         // left. The pill says what the next tap does; the dots say where in the
@@ -813,16 +738,13 @@ static void RBReloadSettings(void) {
         // Card stack: exactly one card is laid out at a time.
         if (showPeek) v.hidden = (i != rbCurrentCardIndex);
         [stack addArrangedSubview:v];
-        RBLog(@"addRBContainer card=%@ h=%.0f hidden=%d",
-              [card rbIdentifier], v.frame.size.height, (int)v.hidden);
+
     }
 
     rbContainer = container;
     rbHitTestLogCount = 0;
     [topEffect bringSubviewToFront:container];
-    RBLog(@"addRBContainer mounted host=%@ container=%@ inWindow=%@ bottom=%d",
-          NSStringFromClass([topEffect class]), NSStringFromCGRect(container.frame),
-          NSStringFromCGRect([container convertRect:container.bounds toView:nil]), (int)rbCardAtBottom);
+
 
     // 0.6.7: apply the per-card vertical offset before measuring, so the
     // nine-tile card's measured geometry reflects its actual (lower) position.
@@ -840,11 +762,7 @@ static void RBReloadSettings(void) {
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf rbUpdateUsableGeometry];
-        RBLog(@"deck layout stack=%@ page=%lu cards=%lu mode=%@",
-              NSStringFromCGRect(rbStackView.frame),
-              (unsigned long)rbCurrentCardIndex,
-              (unsigned long)sorted.count,
-              showPeek ? @"peek" : @"single");
+
     });
 }
 
@@ -860,7 +778,7 @@ static void RBReloadSettings(void) {
     NSString *ident = current ? [current rbIdentifier] : nil;
     if ([ident isEqualToString:@"quickcontrols"]) extra = 30.0;
     rbStackCenterYConstraint.constant = (rbCardAtBottom ? 140.0 : -110.0) + extra;
-    RBLog(@"card offset id=%@ extra=%.0f bottom=%d", ident ?: @"none", extra, rbCardAtBottom);
+
 }
 
 %new
@@ -877,7 +795,7 @@ static void RBReloadSettings(void) {
     // appearance can pop again (user takeover only lasts one content cycle).
     if (!has && rbPrivacyPopSuspended) {
         rbPrivacyPopSuspended = NO;
-        RBLog(@"privacy pop suspend cleared (content gone)");
+
     }
 
     if (wantPop && !rbPrivacyPopping) {
@@ -886,9 +804,7 @@ static void RBReloadSettings(void) {
         // whole presentation cycle and correctly restores "the card I was on".
         rbPrivacyPopping = YES;
         [self rbShowCardAtIndex:pIdx];
-        RBLog(@"privacy pop ENTER pIdx=%lu user=%lu content=%lu",
-              (unsigned long)pIdx, (unsigned long)rbUserChosenCardIndex,
-              (unsigned long)[privacyCard rbContentCount]);
+
     } else if (!wantPop && rbPrivacyPopping) {
         // Leaving takeover (content gone / switch off / user took over): return
         // to the last card the user chose, clamped to the current deck.
@@ -904,13 +820,11 @@ static void RBReloadSettings(void) {
             if (back == NSNotFound) back = rbCurrentCardIndex; // privacy-only deck: stay put
         }
         [self rbShowCardAtIndex:back];
-        RBLog(@"privacy pop EXIT -> %lu pop=%d suspend=%d switch=%d",
-              (unsigned long)back, (int)rbPrivacyPopping,
-              (int)rbPrivacyPopSuspended, (int)rbPrivacyAutoPop);
+
     } else if (wantPop && rbPrivacyPopping && rbCurrentCardIndex != pIdx) {
         // Deck was rebuilt/reordered while popping: stay on the privacy card.
         [self rbShowCardAtIndex:pIdx];
-        RBLog(@"privacy pop RE-ANCHOR pIdx=%lu", (unsigned long)pIdx);
+
     }
 }
 
@@ -924,7 +838,7 @@ static void RBReloadSettings(void) {
     // though the container itself spans the full 844pt host.
     if (!rbContainer || !rbStackView) return;
     UIView *win = rbContainer.window;
-    if (!win) { RBLog(@"deck usable skipped: no window"); return; }
+    if (!win) {  return; }
 
     CGRect containerInWindow = [rbContainer convertRect:rbContainer.bounds toView:nil];
     UIEdgeInsets insets = win.safeAreaInsets;
@@ -934,7 +848,7 @@ static void RBReloadSettings(void) {
     CGFloat safeTop = insets.top;
     if (safeTop <= 0.5) {
         safeTop = (CGRectGetHeight(win.bounds) > 730.0) ? 47.0 : 20.0;
-        RBLog(@"deck usable safeTop fallback=%.0f (window reported 0)", safeTop);
+
     }
     CGFloat notchBottom = safeTop - CGRectGetMinY(containerInWindow);
     // 0.3.3: the rear card sticks out kRBPeekOffset above the front card, so the
@@ -950,17 +864,13 @@ static void RBReloadSettings(void) {
     if (topLimit < 10.0) topLimit = 10.0;
     CGFloat maxTop = CGRectGetHeight(rbContainer.bounds) * 0.45;
     if (topLimit > maxTop) {
-        RBLog(@"deck usable clamped topLimit=%.0f -> %.0f", topLimit, maxTop);
+
         topLimit = maxTop;
     }
     CGFloat bottomLimit = CGRectGetHeight(rbContainer.bounds) - 16.0;
     CGFloat avail = bottomLimit - topLimit;
-    RBLog(@"deck usable win=%@ containerInWindow=%@ safeTop=%.0f safeBottom=%.0f "
-          @"topLimit=%.0f bottomLimit=%.0f avail=%.0f peek=%.0f stack=%@",
-          NSStringFromClass([win class]), NSStringFromCGRect(containerInWindow),
-          safeTop, insets.bottom, topLimit, bottomLimit, avail, peekReserve,
-          NSStringFromCGRect(rbStackView.frame));
-    if (avail < 120.0) { RBLog(@"deck usable bail: avail=%.0f", avail); return; }
+
+    if (avail < 120.0) {  return; }
 
     rbStackTopConstraint.constant = topLimit;
     // Tell every card how much room it really has. The privacy card re-windows
@@ -995,8 +905,7 @@ static void RBReloadSettings(void) {
         dot.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:alpha];
         i++;
     }
-    RBLog(@"peek dots count=%lu index=%lu",
-          (unsigned long)rbPeekDots.arrangedSubviews.count, (unsigned long)on);
+
 }
 
 %new
@@ -1007,7 +916,7 @@ static void RBReloadSettings(void) {
     // arrive before touchUpInside.
     RBPrivacyCancelInteraction();
     RBPrivacyArmInteraction();
-    RBLog(@"peek touch down");
+
 }
 
 %new
@@ -1087,10 +996,8 @@ static void RBReloadSettings(void) {
             }];
         }];
     }
-    RBLog(@"peek switch index=%lu id=%@ gen=%lu",
-          (unsigned long)index, [target rbIdentifier], (unsigned long)gen);
-    RBLog(@"peek switch reset gen=%lu cards=%lu",
-          (unsigned long)gen, (unsigned long)rbSortedCards.count);
+
+
 
     // Keep the grabber pill pointing at the NEW card behind it.
     if (rbSortedCards.count > 1) {
@@ -1115,7 +1022,7 @@ static void RBReloadSettings(void) {
     if (rbPrivacyPopping) {
         rbPrivacyPopping = NO;
         rbPrivacyPopSuspended = YES;
-        RBLog(@"privacy pop user takeover -> %lu suspend=YES", (unsigned long)next);
+
     }
     // 0.6.2: NO outer animateWithDuration. rbShowCardAtIndex: now commits the
     // hidden / height change with performWithoutAnimation and runs exactly one
@@ -1136,7 +1043,7 @@ static void RBReloadSettings(void) {
 - (void)rbPeekTouchCancel:(RBReachDeckPeekButton *)sender {
     (void)sender;
     RBPrivacyCancelInteraction();
-    RBLog(@"peek touch cancel");
+
 }
 
 %end
@@ -1167,10 +1074,10 @@ static void RBReloadSettings(void) {
         NSString *top = syms.count > 3
             ? [[syms subarrayWithRange:NSMakeRange(1, 3)] componentsJoinedByString:@" | "]
             : @"(short stack)";
-        RBLog(@"deactivate suppressed (row interaction) stack=%@", top);
+
         return;
     }
-    RBLog(@"deactivate reached (system or app launch)");
+
     %orig;
 }
 %end
@@ -1218,7 +1125,7 @@ static void RBReloadSettings(void) {
     }
     NSSet *attrs = all ?: active;
     if (privacyCard) [privacyCard ingestAttributions:attrs activeAttributions:active];
-    RBLog(@"sensor data active=%lu all=%lu", (unsigned long)active.count, (unsigned long)all.count);
+
     // 0.6.8: content changed — re-evaluate the privacy takeover while the deck
     // is actually on screen. When it is not, the next mount applies the state.
     if (rbLiveController && rbContainer) {
@@ -1252,7 +1159,7 @@ static void RBReloadSettings(void) {
     if (rbStickyRow && [rbStickyRow isDescendantOfView:rbContainer]) {
         UIView *sticky = rbStickyRow;
         rbStickyRow = nil;
-        RBLog(@"hitTest reuse sticky=%@", NSStringFromClass([sticky class]));
+
         return sticky;
     }
     rbStickyRow = nil;
@@ -1260,8 +1167,7 @@ static void RBReloadSettings(void) {
     if (candidate && [candidate isDescendantOfView:rbContainer]) return candidate;
 
     if (rbHitTestLogCount < 6) {
-        RBLog(@"hitTest bridge call point=%@ candidate=%@",
-              NSStringFromCGPoint(point), candidate ? NSStringFromClass([candidate class]) : @"nil");
+
         rbHitTestLogCount++;
     }
 
@@ -1269,7 +1175,7 @@ static void RBReloadSettings(void) {
     UIView *inner = [rbTopEffect hitTest:local withEvent:event];
     if (inner && [inner isDescendantOfView:rbContainer]) {
         rbStickyRow = inner;
-        RBLog(@"hitTest forwarded to %@", NSStringFromClass([inner class]));
+
         return inner;
     }
     return candidate;
@@ -1285,35 +1191,25 @@ static void RBReloadSettings(void) {
         // SpringBoard-only: the data source lives here; no app-process injection needed.
         NSString *proc = [[[NSProcessInfo processInfo] arguments][0] lastPathComponent];
         if (![proc isEqualToString:@"SpringBoard"]) return;
-        RBLogReset();
-        RBLog(@"ctor start proc=%@", proc);
+
 
         // Data only. RBRebuildCards()/card.rbView are deliberately NOT called here:
         // constructing UIKit objects during dyld initialization is what caused the
         // SpringBoard Safe Mode crash in 0.0.1.
         RBReadPrefs();
-        RBLog(@"ctor prefs enabled=%d privacy=%d hideSys=%d bottom=%d", rbEnabled, rbCardPrivacy, rbHideSystemServices, rbCardAtBottom);
-        RBLog(@"ctor classes bgVC=%d bgView=%d reachMgr=%d provider=%d",
-              (int)(objc_getClass("SBReachabilityBackgroundViewController") != nil),
-              (int)(objc_getClass("SBReachabilityBackgroundView") != nil),
-              (int)(objc_getClass("SBReachabilityManager") != nil),
-              (int)(objc_getClass("SBSensorActivityDataProvider") != nil));
-        RBDumpReachabilityClasses();
-        RBDumpIvars("SBReachabilityBackgroundView");
+
+
 
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), NULL,
             (CFNotificationCallback)RBReloadSettings, CFSTR(RB_NOTIFY), NULL,
             CFNotificationSuspensionBehaviorCoalesce);
-        RBLog(@"ctor observer registered notify=%s", RB_NOTIFY);
+
 
         // Guard every private-class group independently. A class absent on this iOS
         // build must install nothing, never fail at load time.
-        if (objc_getClass("SBReachabilityBackgroundViewController")) { %init(RBContainer); RBLog(@"ctor init RBContainer OK"); }
-        else RBLog(@"ctor SKIP RBContainer: class missing");
-
-        if (objc_getClass("SBReachabilityWindow")) { %init(RBHitTest); RBLog(@"ctor init RBHitTest OK"); }
-        else RBLog(@"ctor SKIP RBHitTest: class missing");
+        if (objc_getClass("SBReachabilityBackgroundViewController")) { %init(RBContainer); }
+        if (objc_getClass("SBReachabilityWindow")) { %init(RBHitTest); }
 
         // Reachability-forcing hooks live in one group; these are long-stable SpringBoard
         // classes (also used unguarded by ReachPlayer), but guard the group entry anyway.
@@ -1322,12 +1218,12 @@ static void RBReloadSettings(void) {
             objc_getClass("SBApplication") ||
             objc_getClass("SBAppSwitcherController") ||
             objc_getClass("SBIconController") ||
-            objc_getClass("SpringBoard")) { %init(RBReachability); RBLog(@"ctor init RBReachability OK"); }
+            objc_getClass("SpringBoard")) { %init(RBReachability);  }
 
         // The privacy provider is the one class measured present on iOS 16.4.1.
         // Guard it too so a hypothetical future rename is inert rather than fatal.
-        if (objc_getClass("SBSensorActivityDataProvider")) { %init(RBSensor); RBLog(@"ctor init RBSensor OK"); }
+        if (objc_getClass("SBSensorActivityDataProvider")) { %init(RBSensor);  }
 
-        RBLog(@"ctor done");
+
     }
 }
