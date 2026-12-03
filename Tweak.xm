@@ -68,7 +68,6 @@ static CGFloat rbStyleBorder = 1;         // 0.2.20: white border width (0..3)
 static BOOL rbStyleCompact = NO;
 static NSArray<id<RBCard>> *rbCards = nil;
 static UIView *rbContainer = nil;        // container mounted inside _topWallpaperEffectView
-static NSUInteger rbHitTestLogCount = 0; // bounded self-evidence for the touch bridge
 static UIView *rbStickyRow = nil;        // ReachPlayer emptyView trick: keep down/up on one view
 static NSUInteger rbCurrentCardIndex = 0; // 0.3.0: deck selection
 static NSArray<id<RBCard>> *rbSortedCards = nil;
@@ -115,8 +114,6 @@ static NSUInteger rbCardArmGeneration = 0;
 static void RBPrivacyArmCardRegion(void) {
     RBPrivacyArmInteraction();
     NSUInteger gen = ++rbCardArmGeneration;
-    static NSUInteger logged = 0;
-    if (logged < 4) {  logged++; }
     // 0.5s covers the system's ~236ms dismiss callback with margin, but still
     // lets a deliberate swipe-down (which starts OFF any card) close normally.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
@@ -683,7 +680,6 @@ static void RBReloadSettings(void) {
         // band, the shade and the pill were built with, so a report can be
         // checked without guessing what the sliders were set to.
 
-
         // 0.4.0: page dots on the right of the band, mirroring the pill on the
         // left. The pill says what the next tap does; the dots say where in the
         // cycle you already are, which the pill alone cannot express once the
@@ -742,9 +738,7 @@ static void RBReloadSettings(void) {
     }
 
     rbContainer = container;
-    rbHitTestLogCount = 0;
     [topEffect bringSubviewToFront:container];
-
 
     // 0.6.7: apply the per-card vertical offset before measuring, so the
     // nine-tile card's measured geometry reflects its actual (lower) position.
@@ -997,8 +991,6 @@ static void RBReloadSettings(void) {
         }];
     }
 
-
-
     // Keep the grabber pill pointing at the NEW card behind it.
     if (rbSortedCards.count > 1) {
         [self rbPeekNameForIndex:((index + 1) % rbSortedCards.count)];
@@ -1161,11 +1153,6 @@ static void RBReloadSettings(void) {
 
     if (candidate && [candidate isDescendantOfView:rbContainer]) return candidate;
 
-    if (rbHitTestLogCount < 6) {
-
-        rbHitTestLogCount++;
-    }
-
     CGPoint local = [rbTopEffect convertPoint:point fromView:self];
     UIView *inner = [rbTopEffect hitTest:local withEvent:event];
     if (inner && [inner isDescendantOfView:rbContainer]) {
@@ -1187,19 +1174,15 @@ static void RBReloadSettings(void) {
         NSString *proc = [[[NSProcessInfo processInfo] arguments][0] lastPathComponent];
         if (![proc isEqualToString:@"SpringBoard"]) return;
 
-
         // Data only. RBRebuildCards()/card.rbView are deliberately NOT called here:
         // constructing UIKit objects during dyld initialization is what caused the
         // SpringBoard Safe Mode crash in 0.0.1.
         RBReadPrefs();
 
-
-
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), NULL,
             (CFNotificationCallback)RBReloadSettings, CFSTR(RB_NOTIFY), NULL,
             CFNotificationSuspensionBehaviorCoalesce);
-
 
         // Guard every private-class group independently. A class absent on this iOS
         // build must install nothing, never fail at load time.
@@ -1218,7 +1201,6 @@ static void RBReloadSettings(void) {
         // The privacy provider is the one class measured present on iOS 16.4.1.
         // Guard it too so a hypothetical future rename is inert rather than fatal.
         if (objc_getClass("SBSensorActivityDataProvider")) { %init(RBSensor);  }
-
 
     }
 }

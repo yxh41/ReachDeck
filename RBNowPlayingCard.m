@@ -149,7 +149,7 @@ static void rbOpenApp(NSString *bundleID) {
         // cast back to the protocol so the BOOL return survives.
         id<RBAppLaunching> ws = (id<RBAppLaunching>)[(id)cls defaultWorkspace];
         if (!ws) return;
-        BOOL ok = [ws openApplicationWithBundleID:bundleID];
+        [ws openApplicationWithBundleID:bundleID];
 
     });
 }
@@ -973,7 +973,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     NSDictionary *info = @{ kRBOptionPlaybackPosition: @(seconds) };
     Boolean ok = send(kRBCmdSeekToPlaybackPosition, (__bridge CFDictionaryRef)info);
 
-
     // Optimistic on purpose: the bar has to stay where the finger left it. The
     // read-back a beat later is the truth, and rbApplyTitle: compares the two so
     // an app that accepts the command and silently ignores it is visible in the
@@ -1430,7 +1429,6 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     }
     self.openApps = apps;
     [empty addArrangedSubview:apps];
-
 
     // A style change rebuilds the whole view; the card must not forget what is
     // playing just because the outline width moved. State lives in the card,

@@ -18,9 +18,6 @@ static NSInteger const kRBMenuTag = 0x52444232; // 'RDB2': menu/overlay allowed 
 static NSInteger const kRBExpandTag = 0x52444233; // 'RDB3': "show all / collapse" footer
 static NSUInteger const kRBCollapsedRowLimit = 3;
 static NSUInteger const kRBExpandedRowLimit = 8;   // hard ceiling, not the per-mount cap
-static NSInteger rbPulseCount = 0;              // 0.2.17 diagnostic pulse counter
-static NSTimer *rbPulseTimer = nil;            // keep only one pulse series alive
-static NSInteger rbDurationShowLogged = 0;      // 0.2.28: log first few labels for self-proof
 static BOOL rbPrivacyInteractionActive = NO;    // 0.2.31: read by Tweak.xm deactivate hook
 static RBPrivacyCard *rbActivePrivacyCard = nil; // 0.2.31: for cross-process cancel on collapse
 
@@ -67,7 +64,6 @@ static RBPrivacyCard *rbActivePrivacyCard = nil; // 0.2.31: for cross-process ca
 @property (nonatomic, strong) UIView *menuOverlay;
 - (void)performLaunchForBundle:(NSString *)bundle;
 - (void)rbCollapseAndLaunchBundle:(NSString *)bundle;
-- (void)rbLaunchPulse:(NSTimer *)timer;
 - (void)rbShowCopiedToast:(NSString *)bundle;
 - (void)rbTickDurations:(NSTimer *)timer;
 - (NSString *)rbDurationTextForBundle:(NSString *)bundle;
@@ -360,8 +356,6 @@ void RBPrivacyCancelInteraction(void) {
 
         }
 
-
-
         NSMutableDictionary *row = merged[key];
         if (!row) {
             NSMutableArray *kinds = [NSMutableArray arrayWithObject:kind];
@@ -460,7 +454,6 @@ void RBPrivacyCancelInteraction(void) {
 
 - (void)performLaunchForBundle:(NSString *)bundle {
 
-
     // 0.2.11 root cause (from the 0.2.10 probe): reachability was ALREADY active=0
     // at +0.1s and stayed 0 through +2.0s, yet ok=0 and the app took seconds.
     // So the sheet collapse is NOT the bottleneck -- the LAUNCH path is:
@@ -482,8 +475,6 @@ void RBPrivacyCancelInteraction(void) {
     // app already holding the camera/mic = instant), then the LS async variant,
     // then the old external path. ok=0 on LS was always a caller-validation
     // false negative -- the app does launch, just slowly.
-
-    BOOL activateTried = NO;
 
     // SBApplication instance from SBApplicationController (verified in Kayoko source).
     Class appCtrlCls = objc_getClass("SBApplicationController");
@@ -579,7 +570,6 @@ void RBPrivacyCancelInteraction(void) {
                 [inv setArgument:&zero atIndex:i];      // fromIcon/location/settings/actions
             }
             [inv invoke];
-            activateTried = YES;
             // 0.2.14: DO NOT short-circuit here. Field log showed activate5 runs
             // (argc=7) but does NOT bring the app forward -- setting launched=YES
             // skipped the LS path that actually worked in 0.2.7~0.2.12. Fire both.
@@ -604,50 +594,11 @@ void RBPrivacyCancelInteraction(void) {
     if ([ls respondsToSelector:@selector(openApplicationWithBundleID:)]) {
 
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-            BOOL ok = [ls openApplicationWithBundleID:bundle];
+            [ls openApplicationWithBundleID:bundle];
 
         });
     }
 
-    // 0.2.17 DIAGNOSTIC ONLY: pulse the target app's activation state every
-    // 0.5s for 6s. All request APIs above return within the same millisecond;
-    // this reveals WHERE the reported ~5s actually goes:
-    //   state flips to active at +5s  -> SpringBoard transaction queue
-    //   state active at +0.5s but UI appears at +5s -> app COLD START (not fixable
-    //      from a tweak; it is the app's own launch/first-frame cost)
-    //   state stays inactive          -> none of the activation calls worked
-    if (rbPulseTimer) { [rbPulseTimer invalidate]; rbPulseTimer = nil; }
-    rbPulseCount = 0;
-    NSDictionary *info = @{@"bundle": bundle, @"app": (sbApp ?: NSNull.null)};
-    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:0.5
-                                                     target:self
-                                                   selector:@selector(rbLaunchPulse:)
-                                                   userInfo:info
-                                                    repeats:YES];
-    rbPulseTimer = timer;
-    [timer fire];
-}
-
-// 0.2.17 diagnostic: one pulse per 0.5s, up to 12, then invalidate.
-- (void)rbLaunchPulse:(NSTimer *)timer {
-    NSDictionary *info = timer.userInfo;
-    NSString *bundle = info[@"bundle"];
-    id app = info[@"app"];
-    if (app == NSNull.null) app = nil;
-    NSInteger n = ++rbPulseCount;
-
-    NSString *st = @"?";
-    NSArray *keys = @[@"_activationState", @"activationState", @"isActive", @"activated"];
-    for (NSString *k in keys) {
-        @try {
-            id v = [app valueForKey:k];
-            if (v) { st = [NSString stringWithFormat:@"%@=%@", k, v]; break; }
-        } @catch (NSException *ex) {
-            st = [NSString stringWithFormat:@"%@-threw", k];
-        }
-    }
-
-    if (n >= 12) { [timer invalidate]; rbPulseCount = 0; rbPulseTimer = nil; }
 }
 
 // 0.2.29: long press now opens a compact action menu. It is added to the card's
@@ -671,8 +622,6 @@ void RBPrivacyCancelInteraction(void) {
     if (gesture.state != UIGestureRecognizerStateEnded) return;
 
     NSDictionary *row = objc_getAssociatedObject(gesture, &kRBLongPressRowKey);
-    NSString *bundle = row[@"bundle"] ?: @"";
-    NSString *name = row[@"name"] ?: @"";
     if (row.count == 0) { rbPrivacyInteractionActive = NO;  return; }
 
     [self rbDismissRowMenu:nil];
@@ -746,7 +695,6 @@ void RBPrivacyCancelInteraction(void) {
     [host addSubview:menu];
     self.menuOverlay = overlay;
     self.menuView = menu;
-
 
     // 0.2.32: auto-close after 8s. Field log 0.2.31 showed the suppress flag
     // stuck at YES when a shown menu was never tapped (ScreenshotShell /
@@ -862,7 +810,6 @@ void RBPrivacyCancelInteraction(void) {
     NSString *text = @"已复制";
     self.toastLabel.text = text;
 
-
     [UIView animateWithDuration:0.18 animations:^{
         self.toastLabel.alpha = 1.0;
     } completion:^(BOOL finished) {
@@ -917,12 +864,6 @@ void RBPrivacyCancelInteraction(void) {
             UILabel *label = (UILabel *)v;
             if (![text isEqualToString:label.text]) {
                 label.text = text;
-                // 0.2.28: first few non-empty updates prove the ticker is alive
-                // without spamming the log every second.
-                if (text.length && rbDurationShowLogged < 5) {
-                    rbDurationShowLogged++;
-
-                }
             }
             break;
         }
