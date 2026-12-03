@@ -124,8 +124,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     _styleCorner = corner;
     _styleBorder = border;
     _styleCompact = compact;
-    RBLog(@"clipboard style apply opacity=%.2f corner=%.0f border=%.0f compact=%d",
-          opacity, corner, border, (int)compact);
+
     self.view = nil;
     self.contentStack = nil;
     self.countLabel = nil;
@@ -139,8 +138,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     NSUInteger before = [self rbEffectiveRowLimit];
     self.availableHeight = height;
     NSUInteger after = [self rbEffectiveRowLimit];
-    RBLog(@"clipboard available height=%.0f cap %lu->%lu",
-          height, (unsigned long)before, (unsigned long)after);
+
     if (before == after) return;
     [self rbRenderRows];
 }
@@ -162,7 +160,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         [strongSelf rbPollPasteboard];
     });
     dispatch_resume(timer);
-    RBLog(@"clipboard history poll started");
+
 }
 
 - (void)rbPollPasteboard {
@@ -218,7 +216,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         }
     }
     if (!type || !fingerprint) {
-        RBLog(@"clipboard history clear-or-empty cc=%ld", (long)cc);
+
         return NO;
     }
 
@@ -235,8 +233,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         RBClipboardItem *head = self.history[0];
         if ([head.fingerprint isEqualToString:fingerprint]) {
             head.time = [fmt stringFromDate:[NSDate date]];
-            RBLog(@"clipboard history dup type=%@ count=%lu cc=%ld",
-                  type, (unsigned long)self.history.count, (long)cc);
+
             return NO;
         }
     }
@@ -251,8 +248,6 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     [self.history insertObject:item atIndex:0];
     while (self.history.count > kRBHistoryCap) [self.history removeLastObject];
 
-    RBLog(@"clipboard history add type=%@ count=%lu cc=%ld",
-          type, (unsigned long)self.history.count, (long)cc);
     return YES;
 }
 
@@ -394,8 +389,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     }
     self.suppressCapture = YES;
     self.lastChangeCount = pb.changeCount;
-    RBLog(@"clipboard history restore type=%@ index=%lu",
-          item.type, (unsigned long)index);
+
     [self rbScheduleDisarm];
 }
 
@@ -420,7 +414,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 - (void)rbShowPreviewAtIndex:(NSUInteger)index {
     if (index >= self.history.count) return;
     UIWindow *win = self.view.window;
-    if (!win) { RBLog(@"clipboard preview bail: no window"); return; }
+    if (!win) { return; }
     RBClipboardItem *item = self.history[index];
     [self rbDismissPreview:NO];
     RBPrivacyArmInteraction();
@@ -452,9 +446,6 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     CGFloat contentW = maxW - pad * 2;
     CGFloat imgMaxH = availH * 0.55;
     CGFloat textMaxH = availH * 0.70;
-    RBLog(@"clipboard preview layout win=%.0fx%.0f safe=%.0f/%.0f avail=%.0f img=%.0f text=%.0f",
-          win.bounds.size.width, win.bounds.size.height,
-          safe.top, safe.bottom, availH, imgMaxH, textMaxH);
 
     UIView *panel = [[UIView alloc] initWithFrame:CGRectZero];
     panel.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
@@ -530,7 +521,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         overlay.alpha = 1.0;
         panel.transform = CGAffineTransformIdentity;
     } completion:nil];
-    RBLog(@"clipboard preview show type=%@ index=%lu", item.type, (unsigned long)index);
+
 }
 
 - (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture {
@@ -544,7 +535,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     self.previewOverlay = nil;
     if (!animated) {
         [overlay removeFromSuperview];
-        RBLog(@"clipboard preview dismiss");
+
         return;
     }
     [UIView animateWithDuration:0.15
@@ -553,7 +544,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         (void)finished;
         [overlay removeFromSuperview];
     }];
-    RBLog(@"clipboard preview dismiss");
+
     [self rbScheduleDisarm];
 }
 
