@@ -1070,11 +1070,6 @@ static void RBReloadSettings(void) {
 // calls deactivateReachability, so "open app" still collapses normally.
 - (void)deactivateReachability {
     if (RBPrivacyInteractionActive()) {
-        NSArray *syms = [NSThread callStackSymbols];
-        NSString *top = syms.count > 3
-            ? [[syms subarrayWithRange:NSMakeRange(1, 3)] componentsJoinedByString:@" | "]
-            : @"(short stack)";
-
         return;
     }
 
