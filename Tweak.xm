@@ -121,11 +121,15 @@ static NSUInteger rbCardArmGeneration = 0;
 static void RBPrivacyArmCardRegion(void) {
     RBPrivacyArmInteraction();
     NSUInteger gen = ++rbCardArmGeneration;
+    // 0.6.17: release only OUR arm. A swipe that starts on the card re-arms
+    // at pan Began; the old unconditional cancel dropped that arm 0.5s into
+    // the drag, and the system dismiss that followed closed Reachability.
+    NSUInteger armGen = RBPrivacyInteractionGeneration();
     // 0.5s covers the system's ~236ms dismiss callback with margin, but still
     // lets a deliberate swipe-down (which starts OFF any card) close normally.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (gen == rbCardArmGeneration) RBPrivacyCancelInteraction();
+        if (gen == rbCardArmGeneration) RBPrivacyCancelInteractionIfCurrent(armGen);
     });
 }
 
@@ -488,6 +492,55 @@ static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 }
 @end
 
+// 0.6.17: the card peeking out behind. Field report: with the border on, the
+// old layer border drew a closed rectangle -- its bottom edge ran along the
+// seam and showed THROUGH the translucent front card, and its 0.5pt hairline
+// never matched the front card's border width. The outline is now an open
+// path (left side, top arc, right side) at the front card's width, so the
+// band reads as the top of a real card tucked behind.
+@interface RBReachDeckRearView : UIView
+@property (nonatomic, assign) CGFloat outlineRadius;
+@property (nonatomic, assign) CGFloat outlineWidth;
+@property (nonatomic, strong) UIColor *outlineColor;
+/// How far the side lines run past the band's bottom so they meet the front
+/// card's curved border instead of stopping in mid-air above it.
+@property (nonatomic, assign) CGFloat outlineExtend;
+@end
+@implementation RBReachDeckRearView {
+    CAShapeLayer *_outline;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.outlineWidth <= 0.01) { [_outline removeFromSuperlayer]; _outline = nil; return; }
+    if (!_outline) {
+        _outline = [CAShapeLayer layer];
+        _outline.fillColor = [UIColor clearColor].CGColor;
+        _outline.lineCap = kCALineCapButt;
+        [self.layer addSublayer:_outline];
+    }
+    CGRect b = self.bounds;
+    CGFloat lw = self.outlineWidth;
+    CGFloat inset = lw * 0.5;
+    CGFloat w = CGRectGetWidth(b), h = CGRectGetHeight(b);
+    // Same clamp Core Animation applies to the fill's cornerRadius.
+    CGFloat rad = MAX(0.0, MIN(self.outlineRadius, MIN(w, h) * 0.5) - inset);
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    CGFloat yEnd = h + MAX(self.outlineExtend, 0.0);
+    [path moveToPoint:CGPointMake(inset, yEnd)];
+    [path addLineToPoint:CGPointMake(inset, inset + rad)];
+    [path addArcWithCenter:CGPointMake(inset + rad, inset + rad) radius:rad
+                startAngle:M_PI endAngle:M_PI * 1.5 clockwise:YES];
+    [path addLineToPoint:CGPointMake(w - inset - rad, inset)];
+    [path addArcWithCenter:CGPointMake(w - inset - rad, inset + rad) radius:rad
+                startAngle:M_PI * 1.5 endAngle:0 clockwise:YES];
+    [path addLineToPoint:CGPointMake(w - inset, yEnd)];
+    _outline.frame = b;
+    _outline.lineWidth = lw;
+    _outline.strokeColor = (self.outlineColor ?: [UIColor whiteColor]).CGColor;
+    _outline.path = path.CGPath;
+}
+@end
+
 // The container spans the whole Reachability band, but only explicitly tagged
 // card rows ('RDB1'), the long-press menu/overlay ('RDB2'), the show-all /
 // collapse footer ('RDB3'), the card-stack sliver ('RDB4'), the clipboard card
@@ -562,6 +615,27 @@ static UIView *RBLiveCardView(void) {
     return YES;
 }
 
+// 0.6.17 FIX (field: a left swipe closed Reachability and nothing moved).
+// SpringBoard's own dismiss recogniser sits on the reachability window, i.e.
+// above our container, so for a touch on the card both recognisers compete
+// and the system one won, cancelled our pan and called deactivate. Make every
+// recogniser OUTSIDE the deck wait for ours: a horizontal drag on the card is
+// ours, anything else fails our shouldBegin at once and the system proceeds
+// exactly as before (swipe up still dismisses).
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
+    shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)g;
+    UIView *ov = other.view;
+    if (!ov || !rbContainer) return NO;
+    return !(ov == rbContainer || [ov isDescendantOfView:rbContainer]);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)g; (void)other;
+    return NO;
+}
+
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     if (![g isKindOfClass:[UIPanGestureRecognizer class]]) return YES;
     CGPoint v = [(UIPanGestureRecognizer *)g velocityInView:g.view];
@@ -583,6 +657,7 @@ static UIView *RBLiveCardView(void) {
             [live.layer removeAllAnimations];
             break;
         case UIGestureRecognizerStateChanged: {
+            if (!RBPrivacyInteractionActive()) RBPrivacyArmInteraction(); // a long, slow drag
             if (rbCurrentCardIndex != self.startIndex) break; // switched under us (privacy pop)
             live.transform = CGAffineTransformMakeTranslation(tx, 0);
             live.alpha = MAX(0.35, 1.0 - fabs(tx) / width * 0.9);
@@ -766,7 +841,7 @@ static UIView *RBLiveCardView(void) {
     // own rows and hitTest and would steal touches from underneath.
     UIView *rear = nil;
     if (showPeek) {
-        rear = [[UIView alloc] initWithFrame:CGRectZero];
+        rear = [[RBReachDeckRearView alloc] initWithFrame:CGRectZero];
         rear.translatesAutoresizingMaskIntoConstraints = NO;
         rear.userInteractionEnabled = NO;
         // SAME alpha as the card on purpose: depth comes from the inset + the
@@ -780,14 +855,28 @@ static UIView *RBLiveCardView(void) {
         rear.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
         // Follow the user's border setting: a hairline here would be the only
         // outline in a borderless deck and read as a stray line.
-        rear.layer.borderWidth = (rbStyleBorder > 0.01) ? 0.5 : 0.0;
-        rear.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.28].CGColor;
+        RBReachDeckRearView *rv = (RBReachDeckRearView *)rear;
+        rv.outlineRadius = MIN(rbStyleCorner + 2.0, 24.0);
+        rv.outlineWidth = (rbStyleBorder > 0.01) ? MIN(rbStyleBorder, 1.0) : 0.0;
+        rv.outlineColor = [[UIColor whiteColor] colorWithAlphaComponent:(rbStyleGlass ? 0.16 : 0.40)];
+        {
+            // The side lines start 8pt inside the front card's edge; there the
+            // front card's corner (radius R) has dropped R - sqrt(R^2-(R-8)^2).
+            CGFloat R = rbStyleCorner;
+            CGFloat drop = (R > 8.0) ? (R - sqrt(R * R - (R - 8.0) * (R - 8.0))) : 0.0;
+            rv.outlineExtend = MAX(drop - 0.5, 0.0);
+        }
         if (rbStyleGlass) {
-            // Same material as the cards; clipping keeps the blur in the band.
-            rear.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:rbStyleOpacity * 0.55];
-            rear.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18].CGColor;
-            rear.clipsToBounds = YES;
-            RBPinGlass(RBMakeGlass(), rear);
+            // Same material as the cards, a shade darker so it sits behind.
+            rear.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:MIN(rbStyleOpacity * 0.55 + 0.12, 1.0)];
+            UIView *glass = RBMakeGlass();
+            // Clip the blur itself (not the band) so the outline may run past
+            // the band's bottom edge down to the front card's border.
+            glass.layer.cornerRadius = MIN(rbStyleCorner + 2.0, 24.0);
+            glass.layer.cornerCurve = kCACornerCurveContinuous;
+            glass.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+            glass.layer.masksToBounds = YES;
+            RBPinGlass(glass, rear);
         }
         [container addSubview:rear];
     }
@@ -842,6 +931,9 @@ static UIView *RBLiveCardView(void) {
         shade.layer.cornerCurve = kCACornerCurveContinuous;
         shade.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
         shade.layer.masksToBounds = YES;
+        // 0.6.17: on glass the gradient muddied the blur; the darker band tint
+        // already separates the planes there.
+        shade.hidden = rbStyleGlass;
         [container addSubview:shade];
 
         RBReachDeckPeekButton *tap = [[RBReachDeckPeekButton alloc] initWithFrame:CGRectZero];
