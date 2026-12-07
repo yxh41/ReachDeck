@@ -18,6 +18,11 @@ extern "C" {
 extern BOOL RBPrivacyInteractionActive(void);
 extern void RBPrivacyArmInteraction(void);
 extern void RBPrivacyCancelInteraction(void);
+// 0.6.15: every arm bumps a generation. A disarm queued by a finished tap
+// captures it and only cancels if nothing armed since, so a 0.35s timer from
+// tap A can no longer disarm (and close the row menu of) a newer touch B.
+extern NSUInteger RBPrivacyInteractionGeneration(void);
+extern void RBPrivacyCancelInteractionIfCurrent(NSUInteger generation);
 #ifdef __cplusplus
 }
 #endif

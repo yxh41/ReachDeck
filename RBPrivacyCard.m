@@ -124,7 +124,12 @@ static RBPrivacyCard *rbActivePrivacyCard = nil; // 0.2.31: for cross-process ca
 // 0.2.31 exported state, read from Tweak.xm's -deactivateReachability hook.
 // C linkage (see header) so the ObjC++ tweak can call into this ObjC file.
 BOOL RBPrivacyInteractionActive(void) { return rbPrivacyInteractionActive; }
-void RBPrivacyArmInteraction(void) { rbPrivacyInteractionActive = YES; }
+static NSUInteger rbPrivacyInteractionGen = 0;
+void RBPrivacyArmInteraction(void) { rbPrivacyInteractionActive = YES; rbPrivacyInteractionGen++; }
+NSUInteger RBPrivacyInteractionGeneration(void) { return rbPrivacyInteractionGen; }
+void RBPrivacyCancelInteractionIfCurrent(NSUInteger generation) {
+    if (generation == rbPrivacyInteractionGen) RBPrivacyCancelInteraction();
+}
 void RBPrivacyCancelInteraction(void) {
     rbPrivacyInteractionActive = NO;
     [rbActivePrivacyCard rbDismissRowMenu:nil];

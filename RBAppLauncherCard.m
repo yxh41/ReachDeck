@@ -273,6 +273,7 @@ static void rbDockLaunch(NSString *bundleID) {
 @property (nonatomic, strong) NSArray<UIView *> *tiles;
 @property (nonatomic, copy) NSArray<NSString *> *targets;
 @property (nonatomic, copy) NSArray<NSString *> *names;
+@property (nonatomic, assign) NSUInteger builtRowCount;
 @property (nonatomic, copy) NSArray<NSString *> *customTargets;
 @property (nonatomic, assign) CGFloat styleOpacity;
 @property (nonatomic, assign) CGFloat styleCorner;
@@ -303,12 +304,27 @@ static void rbDockLaunch(NSString *bundleID) {
 - (NSString *)rbRailImageName { return @"app.fill"; }
 - (NSString *)rbRailTitle { return @"常用 App"; }
 
+- (NSUInteger)rbRowsNeeded {
+    return (self.targets.count > kRBDockRowTiles) ? 2 : 1;
+}
+
 - (UIView *)rbView {
+    // 0.6.15 FIX: buildView decides the row count from self.targets. Since
+    // 0.6.15 only the FRONT card is refreshed before mount, so a dock card that
+    // is not in front was built with no targets -> one row -> only five apps.
+    // Load the list first when it was never read, and rebuild when the list
+    // now needs a different number of rows than the view was built with
+    // (also covers a dock that grew past five between presentations).
+    if (!self.targets) [self rbLoadTargets];
+    if (self.view && self.builtRowCount != [self rbRowsNeeded]) {
+        self.view = nil;
+        self.headerLabel = nil;
+        self.tilesRow = nil;
+        self.emptyLabel = nil;
+        self.tiles = nil;
+    }
     if (!self.view) {
         [self buildView];
-        // The container calls rbRefresh BEFORE asking for the view, so on the
-        // first presentation the dock has already been read but there was no
-        // view to paint it into. Re-apply now that the tiles exist.
         [self applyTargets];
     }
     return self.view;
@@ -328,6 +344,7 @@ static void rbDockLaunch(NSString *bundleID) {
     NSArray<NSString *> *current = self.customTargets ?: @[];
     if ([incoming isEqualToArray:current]) return;
     self.customTargets = [incoming copy];
+    self.targets = nil;   // re-read on the next rbView / rbRefresh
 
     self.view = nil;
     self.headerLabel = nil;
@@ -360,6 +377,11 @@ static void rbDockLaunch(NSString *bundleID) {
 #pragma mark data
 
 - (void)rbReloadDock {
+    [self rbLoadTargets];
+    [self applyTargets];
+}
+
+- (void)rbLoadTargets {
     // A user-picked list wins. Empty means "follow the dock", which stays the
     // default so an install that was never configured behaves as it always did.
     if (self.customTargets.count) {
@@ -378,7 +400,6 @@ static void rbDockLaunch(NSString *bundleID) {
 
         self.targets = cbids;
         self.names = cnames;
-        [self applyTargets];
         return;
     }
     NSArray *icons = rbDockIcons();
@@ -396,7 +417,6 @@ static void rbDockLaunch(NSString *bundleID) {
 
     self.targets = bids;
     self.names = names;
-    [self applyTargets];
 }
 
 - (void)applyTargets {
@@ -471,11 +491,12 @@ static void rbDockLaunch(NSString *bundleID) {
     // sequence is already over. (The media card had to learn this the hard way --
     // there a hold outlives the action, here nothing does.)
     __weak typeof(self) weakSelf = self;
+    NSUInteger gen = RBPrivacyInteractionGeneration();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        RBPrivacyCancelInteraction();
+        RBPrivacyCancelInteractionIfCurrent(gen);
     });
 }
 
@@ -651,6 +672,7 @@ static void rbDockLaunch(NSString *bundleID) {
     self.tilesRow = row1;
     self.emptyLabel = empty;
     self.tiles = tiles;
+    self.builtRowCount = row2 ? 2 : 1;
 }
 
 @end

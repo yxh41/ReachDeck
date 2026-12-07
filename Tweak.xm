@@ -1035,10 +1035,11 @@ static void RBReloadSettings(void) {
     [self rbShowCardAtIndex:next];
 
     __weak typeof(self) weakSelf = self;
+    NSUInteger gen = RBPrivacyInteractionGeneration();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
-        if (strongSelf) RBPrivacyCancelInteraction();
+        if (strongSelf) RBPrivacyCancelInteractionIfCurrent(gen);
     });
 }
 
