@@ -310,6 +310,7 @@ static BOOL rbTrackEngaged = NO;
 static BOOL rbTrackVetoed = NO;
 static BOOL rbDeckTouchDown = NO;      // a finger is on the deck right now
 static BOOL rbSwallowControlActions = NO;
+static BOOL rbTrackHasStart = NO;      // start is taken from the first move
 
 // 0.6.15: one teardown for "the deck is gone" (disappear, disabled live, every
 // card switched off live). Before, the live-disable path returned early from
@@ -749,7 +750,7 @@ static UIView *RBLiveCardView(void) {
             BOOL fling = fabs(vx) > 600.0 && ((vx < 0) == (tx < 0));
             BOOL commit = phase == UIGestureRecognizerStateEnded &&
                           rbCurrentCardIndex == self.startIndex &&
-                          (fabs(tx) > 70.0 || fling);
+                          (fabs(tx) > 55.0 || fling);
             NSUInteger count = rbSortedCards.count;
             RDLog(@"swipe end state=%ld tx=%.0f vx=%.0f commit=%d",
                   (long)phase, tx, vx, commit);
@@ -1638,32 +1639,47 @@ static void RBTrackTouches(UIEvent *event) {
                     rbTrackTouch = t;
                     rbTrackEngaged = NO;
                     rbTrackVetoed = NO;
-                    rbTrackStart = [t locationInView:rbContainer];
-                    rbTrackLastPt = rbTrackStart;
-                    rbTrackLastT = CFAbsoluteTimeGetCurrent();
+                    // 0.6.22: the 0.6.21 log showed every first move "vetoed"
+                    // with dy equal to the touch's own window y (-150..-210):
+                    // the Began location converted into the deck (another
+                    // window) was off by that much. Measure in the touch's own
+                    // window instead, and anchor on the first move.
+                    rbTrackHasStart = NO;
                     rbTrackVx = 0;
                 }
                 break;
             case UITouchPhaseMoved: {
                 if (t != rbTrackTouch || rbTrackVetoed) break;
-                CGPoint p = [t locationInView:rbContainer];
-                CGFloat dx = p.x - rbTrackStart.x, dy = p.y - rbTrackStart.y;
+                CGPoint p = [t locationInView:nil];
                 CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+                if (!rbTrackHasStart) {
+                    CGPoint prev = [t previousLocationInView:nil];
+                    // Use the previous sample when it is sane (same window,
+                    // close by); otherwise this first move is the anchor.
+                    BOOL prevOK = fabs(prev.x - p.x) < 40.0 && fabs(prev.y - p.y) < 40.0;
+                    rbTrackStart = prevOK ? prev : p;
+                    rbTrackLastPt = rbTrackStart;
+                    rbTrackLastT = now;
+                    rbTrackHasStart = YES;
+                }
+                CGFloat dx = p.x - rbTrackStart.x, dy = p.y - rbTrackStart.y;
                 CFAbsoluteTime dt = now - rbTrackLastT;
                 if (dt > 0.001) {
                     CGFloat inst = (p.x - rbTrackLastPt.x) / dt;
                     rbTrackVx = rbTrackVx * 0.4 + inst * 0.6; // light smoothing
+                    rbTrackVx = MAX(-4000.0, MIN(4000.0, rbTrackVx));
                 }
                 rbTrackLastPt = p;
                 rbTrackLastT = now;
                 if (!rbTrackEngaged) {
-                    if (fabs(dy) > 12.0 && fabs(dy) >= fabs(dx)) {
+                    if (fabs(dy) > 14.0 && fabs(dy) > fabs(dx) * 1.2) {
                         rbTrackVetoed = YES;
                         RDLog(@"track vetoed (vertical) dx=%.0f dy=%.0f", dx, dy);
                         break;
                     }
-                    if (fabs(dx) > 12.0 && fabs(dx) > fabs(dy) * 1.3) {
+                    if (fabs(dx) > 10.0 && fabs(dx) > fabs(dy) * 1.2) {
                         rbTrackEngaged = YES;
+                        RDLog(@"track engaged dx=%.0f dy=%.0f", dx, dy);
                         rbSwallowControlActions = YES;
                         // The tile under the finger must not fire on lift.
                         for (UIView *v = tv; v && v != rbContainer; v = v.superview) {
@@ -1687,7 +1703,7 @@ static void RBTrackTouches(UIEvent *event) {
                 if (t != rbTrackTouch) break;
                 RDLog(@"track end phase=%ld engaged=%d vetoed=%d", (long)t.phase, rbTrackEngaged, rbTrackVetoed);
                 if (rbTrackEngaged) {
-                    CGPoint p = [t locationInView:rbContainer];
+                    CGPoint p = [t locationInView:nil];
                     CFAbsoluteTime idle = CFAbsoluteTimeGetCurrent() - rbTrackLastT;
                     CGFloat vx = (idle > 0.08) ? 0 : rbTrackVx; // finger stopped before lift
                     NSInteger phase = (t.phase == UITouchPhaseEnded)
