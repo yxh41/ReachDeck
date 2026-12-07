@@ -4,6 +4,13 @@
 
 #import <UIKit/UIKit.h>
 
+// Tweak.xm is compiled as Objective-C++ while RBTheme.m is plain Objective-C.
+// Without C linkage the tweak references RBThemeSetGlass(bool) and the linker
+// cannot find the C symbol _RBThemeSetGlass.
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 /// Card material: YES = frosted glass (default), NO = the original flat card.
@@ -25,3 +32,7 @@ void RBThemeStyleHeader(UILabel *label, NSString *title, NSString *symbol,
 UIColor *RBThemeTileFill(void);
 
 NS_ASSUME_NONNULL_END
+
+#ifdef __cplusplus
+}
+#endif
