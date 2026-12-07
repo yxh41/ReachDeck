@@ -68,7 +68,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>手电筒、静音、低电量、深色模式、方向锁定、锁屏、录屏、媒体静音、定位，点一下切换。</string>
+			<string>可以自选显示哪些开关、调整顺序；亮度滑条打开后显示在开关下方。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -81,6 +81,26 @@
 			<string>cardQuick</string>
 			<key>label</key>
 			<string>快捷开关</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>id</key>
+			<string>rdQuickTilesLink</string>
+			<key>label</key>
+			<string>选择开关与顺序</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>id</key>
+			<string>quickBrightness</string>
+			<key>key</key>
+			<string>quickBrightness</string>
+			<key>label</key>
+			<string>亮度滑条</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -146,7 +166,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>只保存在内存里，最多 20 条，其中图片最多 3 张；密码管理器复制的内容不会记录。点按回填，长按查看全文或全图。</string>
+			<string>最多 20 条，另可置顶 10 条；图片最多 3 张且只在内存里。保存到本地：文字和链接重启后仍在，关掉即删除本地文件。密码管理器复制的内容不会记录。点按回填，长按查看全文并可置顶、删除、打开链接、拨号或复制验证码。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -159,6 +179,18 @@
 			<string>cardClipboard</string>
 			<key>label</key>
 			<string>剪贴板历史</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>id</key>
+			<string>clipboardPersist</string>
+			<key>key</key>
+			<string>clipboardPersist</string>
+			<key>label</key>
+			<string>保存到本地</string>
 		</dict>
 		<dict>
 			<key>cell</key>

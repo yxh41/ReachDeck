@@ -19,4 +19,11 @@
 /// Shared appearance settings; rebuilds the card UI so changes apply without a respring.
 - (void)setStyleOpacity:(CGFloat)opacity corner:(CGFloat)corner border:(CGFloat)border compact:(BOOL)compact;
 
+/// 0.6.26: which tiles to show and in what order (ids from Settings:
+/// flashlight ringer lowpower dark orient lock record mediamute location),
+/// plus an optional brightness slider. nil order = all tiles, built-in order.
+- (void)rbSetTileOrder:(NSArray<NSString *> *)order
+                hidden:(NSArray<NSString *> *)hidden
+            brightness:(BOOL)brightness;
+
 @end

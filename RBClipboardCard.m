@@ -12,6 +12,24 @@ static NSUInteger const kRBHistoryCap = 20;          // in-memory items, newest 
 // closely. Twenty screenshots is ~100+ MB; keep only the newest few images.
 static NSUInteger const kRBImageCap = 3;
 static NSUInteger const kRBDefaultRowLimit = 5;      // visible rows when height unknown
+// 0.6.26: pinned items sit on top, never age out and do not count toward the
+// 20-item cap.
+static NSUInteger const kRBPinCap = 10;
+static NSInteger const kRBClipActionBase = 0x5243; // preview action buttons ('RC' + n)
+
+typedef NS_ENUM(NSInteger, RBClipAction) {
+    RBClipActionRestore = 0,
+    RBClipActionPin,
+    RBClipActionDelete,
+    RBClipActionOpen,
+    RBClipActionCall,
+    RBClipActionCode,
+};
+
+static NSString *RBClipboardStorePath(void) {
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+            @"Library/Preferences/com.zlhkf.ReachDeck.clipboard.plist"];
+}
 
 static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     if (text.length == 0) return @"";
@@ -27,12 +45,104 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 @property (nonatomic, copy) NSString *type;
 @property (nonatomic, copy) NSString *detail;
 @property (nonatomic, copy) NSString *preview;
-@property (nonatomic, copy) NSString *time;
 @property (nonatomic, copy) NSString *fingerprint;
 @property (nonatomic, strong) id payload;
+// 0.6.26
+@property (nonatomic, strong) NSDate *date;
+@property (nonatomic, assign) BOOL pinned;
+@property (nonatomic, strong) NSURL *openURL;   // a link found in the text
+@property (nonatomic, copy) NSString *phone;    // a phone number found in the text
+@property (nonatomic, copy) NSString *code;     // a verification code found in the text
 @end
 @implementation RBClipboardItem
 @end
+
+// 0.6.26: classify a text once, when it is captured or loaded. A text that IS
+// a link / phone number gets that type; a message carrying a 4-8 digit code
+// next to a code keyword becomes "验证码" and offers the bare code.
+static void RBClipboardDetect(RBClipboardItem *item, NSString *text) {
+    if (text.length == 0 || text.length > 4000) return;
+    NSString *trim = [text stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    static NSDataDetector *det = nil;
+    static NSRegularExpression *codeRe = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        det = [NSDataDetector dataDetectorWithTypes:(NSTextCheckingTypeLink | NSTextCheckingTypePhoneNumber)
+                                              error:nil];
+        codeRe = [NSRegularExpression regularExpressionWithPattern:@"(?<![0-9])[0-9]{4,8}(?![0-9])"
+                                                           options:0 error:nil];
+    });
+    NSArray<NSTextCheckingResult *> *hits =
+        [det matchesInString:trim options:0 range:NSMakeRange(0, trim.length)];
+    for (NSTextCheckingResult *m in hits) {
+        if (m.resultType == NSTextCheckingTypeLink && !item.openURL && m.URL) {
+            NSString *scheme = m.URL.scheme.lowercaseString;
+            if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+                item.openURL = m.URL;
+                if (m.range.length == trim.length) item.type = @"链接";
+            }
+        } else if (m.resultType == NSTextCheckingTypePhoneNumber && !item.phone && m.phoneNumber.length) {
+            item.phone = m.phoneNumber;
+            if (m.range.length == trim.length) item.type = @"电话";
+        }
+    }
+    NSString *lower = trim.lowercaseString;
+    BOOL keyword = NO;
+    for (NSString *k in @[@"验证码", @"校验码", @"动态码", @"确认码", @"code", @"otp"]) {
+        if ([lower rangeOfString:k].location != NSNotFound) { keyword = YES; break; }
+    }
+    if (keyword && codeRe) {
+        NSTextCheckingResult *c = [codeRe firstMatchInString:trim options:0
+                                                       range:NSMakeRange(0, trim.length)];
+        if (c) {
+            item.code = [trim substringWithRange:c.range];
+            item.type = @"验证码";
+            item.preview = [NSString stringWithFormat:@"%@  ·  %@", item.code,
+                            RBClipboardSingleLine(trim, 48)];
+        }
+    }
+}
+
+static RBClipboardItem *RBClipboardTextItem(NSString *text, NSDate *date) {
+    RBClipboardItem *item = [[RBClipboardItem alloc] init];
+    item.type = @"文本";
+    item.detail = [NSString stringWithFormat:@"%lu 字", (unsigned long)text.length];
+    item.preview = RBClipboardSingleLine(text, 60);
+    item.fingerprint = [@"t:" stringByAppendingString:text];
+    item.payload = [text copy];
+    item.date = date ?: [NSDate date];
+    RBClipboardDetect(item, text);
+    return item;
+}
+
+static RBClipboardItem *RBClipboardURLItem(NSURL *url, NSDate *date) {
+    RBClipboardItem *item = [[RBClipboardItem alloc] init];
+    item.type = @"链接";
+    item.detail = [NSString stringWithFormat:@"%lu 字符", (unsigned long)url.absoluteString.length];
+    item.preview = RBClipboardSingleLine(url.absoluteString, 60);
+    item.fingerprint = [@"u:" stringByAppendingString:url.absoluteString];
+    item.payload = url;
+    item.date = date ?: [NSDate date];
+    NSString *scheme = url.scheme.lowercaseString;
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) item.openURL = url;
+    return item;
+}
+
+// Today: HH:mm:ss. Earlier: MM-dd HH:mm.
+static NSString *RBClipboardTimeText(NSDate *date) {
+    if (!date) return @"";
+    static NSDateFormatter *today = nil, *older = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        today = [[NSDateFormatter alloc] init];
+        today.dateFormat = @"HH:mm:ss";
+        older = [[NSDateFormatter alloc] init];
+        older.dateFormat = @"MM-dd HH:mm";
+    });
+    return [[NSCalendar currentCalendar] isDateInToday:date]
+        ? [today stringFromDate:date] : [older stringFromDate:date];
+}
 
 @interface RBClipboardCard ()
 @property (nonatomic, strong) UIView *view;
@@ -51,6 +161,11 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 @property (nonatomic, assign) BOOL styleCompact;
 @property (nonatomic, strong) dispatch_source_t pollTimer;
 @property (nonatomic, strong) UIView *previewOverlay;
+@property (nonatomic, strong) RBClipboardItem *previewItem; // identity, not index: the poll can insert while open
+@property (nonatomic, assign) BOOL persistEnabled;
+@property (nonatomic, assign) BOOL saveScheduled;
+@property (nonatomic, strong) UIButton *clearButton;
+@property (nonatomic, assign) BOOL clearArmed;
 - (void)buildView;
 - (void)rbStartPolling;
 - (void)rbPollPasteboard;
@@ -64,6 +179,13 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 - (void)rbShowPreviewAtIndex:(NSUInteger)index;
 - (void)rbDismissPreview:(BOOL)animated;
 - (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture;
+- (void)rbLoadHistory;
+- (void)rbScheduleSave;
+- (void)rbNormalizeHistory;
+- (NSUInteger)rbPinnedCount;
+- (void)rbPreviewAction:(UIButton *)sender;
+- (void)rbClearTapped:(UIButton *)sender;
+- (void)rbUpdateClearButton;
 @end
 
 @implementation RBClipboardCard
@@ -78,6 +200,8 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
         _history = [NSMutableArray arrayWithCapacity:kRBHistoryCap];
         _rowControls = [NSMutableArray array];
         _lastChangeCount = -1;
+        _persistEnabled = YES;
+        [self rbLoadHistory];
         [self rbStartPolling];
     }
     return self;
@@ -138,6 +262,7 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     self.contentStack = nil;
     self.countLabel = nil;
     self.hintLabel = nil;
+    self.clearButton = nil;
     [self.rowControls removeAllObjects];
 }
 
@@ -150,6 +275,102 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
 
     if (before == after) return;
     [self rbRenderRows];
+}
+
+#pragma mark - storage (0.6.26)
+
+- (void)rbSetPersistEnabled:(BOOL)enabled {
+    if (_persistEnabled == enabled) return;
+    _persistEnabled = enabled;
+    if (enabled) {
+        [self rbScheduleSave];
+    } else {
+        [[NSFileManager defaultManager] removeItemAtPath:RBClipboardStorePath() error:nil];
+    }
+}
+
+- (void)rbLoadHistory {
+    NSArray *list = [NSArray arrayWithContentsOfFile:RBClipboardStorePath()];
+    if (![list isKindOfClass:[NSArray class]]) return;
+    for (id obj in list) {
+        if (![obj isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *d = obj;
+        NSString *kind = d[@"k"], *value = d[@"v"];
+        if (![kind isKindOfClass:[NSString class]] || ![value isKindOfClass:[NSString class]] ||
+            value.length == 0) continue;
+        NSDate *date = [d[@"d"] isKindOfClass:[NSDate class]] ? d[@"d"] : nil;
+        RBClipboardItem *item = nil;
+        if ([kind isEqualToString:@"u"]) {
+            NSURL *u = [NSURL URLWithString:value];
+            if (u) item = RBClipboardURLItem(u, date);
+        } else {
+            item = RBClipboardTextItem(value, date);
+        }
+        if (!item) continue;
+        item.pinned = [d[@"p"] respondsToSelector:@selector(boolValue)] && [d[@"p"] boolValue];
+        [self.history addObject:item];
+    }
+    [self rbNormalizeHistory];
+}
+
+// Coalesce bursts of changes into one write, off the main thread.
+- (void)rbScheduleSave {
+    if (!self.persistEnabled || self.saveScheduled) return;
+    self.saveScheduled = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.saveScheduled = NO;
+        if (!strongSelf.persistEnabled) return;
+        NSMutableArray *out = [NSMutableArray array];
+        for (RBClipboardItem *item in strongSelf.history) {
+            NSString *k = nil, *v = nil;
+            if ([item.payload isKindOfClass:[NSString class]]) { k = @"t"; v = item.payload; }
+            else if ([item.payload isKindOfClass:[NSURL class]]) { k = @"u"; v = [item.payload absoluteString]; }
+            if (!k || v.length == 0) continue;   // images stay in memory only
+            [out addObject:@{ @"k": k, @"v": v, @"p": @(item.pinned),
+                              @"d": item.date ?: [NSDate date] }];
+        }
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSString *path = RBClipboardStorePath();
+            if ([out writeToFile:path atomically:YES]) {
+                [[NSFileManager defaultManager] setAttributes:@{ NSFilePosixPermissions: @0600 }
+                                                 ofItemAtPath:path error:nil];
+            }
+        });
+    });
+}
+
+// Pinned first (keeping their order), then the rest; enforce both caps and
+// the image cap.
+- (void)rbNormalizeHistory {
+    NSMutableArray *pins = [NSMutableArray array], *rest = [NSMutableArray array];
+    for (RBClipboardItem *item in self.history) {
+        if (item.pinned && ![item.payload isKindOfClass:[UIImage class]]) {
+            if (pins.count < kRBPinCap) [pins addObject:item];
+            else { item.pinned = NO; [rest addObject:item]; }
+        } else {
+            item.pinned = NO;
+            [rest addObject:item];
+        }
+    }
+    while (rest.count > kRBHistoryCap) [rest removeLastObject];
+    NSUInteger images = 0;
+    for (NSInteger i = 0; i < (NSInteger)rest.count; i++) {
+        if (![[rest[(NSUInteger)i] payload] isKindOfClass:[UIImage class]]) continue;
+        if (++images > kRBImageCap) { [rest removeObjectAtIndex:(NSUInteger)i]; i--; }
+    }
+    [self.history removeAllObjects];
+    [self.history addObjectsFromArray:pins];
+    [self.history addObjectsFromArray:rest];
+}
+
+- (NSUInteger)rbPinnedCount {
+    NSUInteger n = 0;
+    for (RBClipboardItem *item in self.history) if (item.pinned) n++;
+    return n;
 }
 
 #pragma mark - capture
@@ -221,81 +442,50 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     }
     if (RBClipboardIsConcealed(pb)) return NO;
 
-    NSString *type = nil, *detail = nil, *preview = nil, *fingerprint = nil;
-    id payload = nil;
-
+    RBClipboardItem *item = nil;
     if (pb.hasStrings) {
         NSString *text = pb.string;
-        if (text.length > 0) {
-            type = @"文本";
-            detail = [NSString stringWithFormat:@"%lu 字", (unsigned long)text.length];
-            preview = RBClipboardSingleLine(text, 60);
-            fingerprint = [@"t:" stringByAppendingString:text];
-            payload = [text copy];
-        }
+        if (text.length > 0) item = RBClipboardTextItem(text, nil);
     } else if (pb.hasImages) {
         UIImage *image = pb.image;
         if (image) {
-            type = @"图片";
+            item = [[RBClipboardItem alloc] init];
+            item.type = @"图片";
             CGFloat w = image.size.width * image.scale;
             CGFloat h = image.size.height * image.scale;
-            detail = [NSString stringWithFormat:@"%.0f × %.0f", w, h];
-            preview = @"图片内容";
+            item.detail = [NSString stringWithFormat:@"%.0f × %.0f", w, h];
+            item.preview = @"图片内容";
             // An image has no cheap stable hash; size + pixel count is enough
             // to collapse consecutive duplicates of the same screenshot.
-            fingerprint = [NSString stringWithFormat:@"i:%.0fx%.0f:%lu",
-                           w, h, (unsigned long)(w * h)];
-            payload = image;
+            item.fingerprint = [NSString stringWithFormat:@"i:%.0fx%.0f:%lu",
+                                w, h, (unsigned long)(w * h)];
+            item.payload = image;
+            item.date = [NSDate date];
         }
     } else if (pb.hasURLs) {
         NSURL *url = pb.URL;
-        if (url.absoluteString.length > 0) {
-            type = @"链接";
-            detail = [NSString stringWithFormat:@"%lu 字符", (unsigned long)url.absoluteString.length];
-            preview = RBClipboardSingleLine(url.absoluteString, 60);
-            fingerprint = [@"u:" stringByAppendingString:url.absoluteString];
-            payload = url;
+        if (url.absoluteString.length > 0) item = RBClipboardURLItem(url, nil);
+    }
+    if (!item.fingerprint) return NO;
+
+    // 0.6.26: the same content anywhere in the list moves to the front of
+    // the unpinned part (a pinned one just refreshes its time) instead of
+    // being listed twice.
+    for (NSUInteger i = 0; i < self.history.count; i++) {
+        RBClipboardItem *old = self.history[i];
+        if (![old.fingerprint isEqualToString:item.fingerprint]) continue;
+        old.date = [NSDate date];
+        if (!old.pinned) {
+            [self.history removeObjectAtIndex:i];
+            [self.history insertObject:old atIndex:[self rbPinnedCount]];
         }
-    }
-    if (!type || !fingerprint) {
-        return NO;
-    }
-
-    static NSDateFormatter *fmt = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        fmt = [[NSDateFormatter alloc] init];
-        fmt.dateFormat = @"HH:mm:ss";
-    });
-
-    // Same content copied again: bump its timestamp and move to the front,
-    // but do not grow the list.
-    if (self.history.count > 0) {
-        RBClipboardItem *head = self.history[0];
-        if ([head.fingerprint isEqualToString:fingerprint]) {
-            head.time = [fmt stringFromDate:[NSDate date]];
-
-            return NO;
-        }
+        [self rbScheduleSave];
+        return YES;
     }
 
-    RBClipboardItem *item = [[RBClipboardItem alloc] init];
-    item.type = type;
-    item.detail = detail;
-    item.preview = preview;
-    item.time = [fmt stringFromDate:[NSDate date]];
-    item.fingerprint = fingerprint;
-    item.payload = payload;
-    [self.history insertObject:item atIndex:0];
-    while (self.history.count > kRBHistoryCap) [self.history removeLastObject];
-    if ([payload isKindOfClass:[UIImage class]]) {
-        NSUInteger images = 0;
-        for (NSInteger i = 0; i < (NSInteger)self.history.count; i++) {
-            if (![self.history[(NSUInteger)i].payload isKindOfClass:[UIImage class]]) continue;
-            if (++images > kRBImageCap) { [self.history removeObjectAtIndex:(NSUInteger)i]; i--; }
-        }
-    }
-
+    [self.history insertObject:item atIndex:[self rbPinnedCount]];
+    [self rbNormalizeHistory];
+    [self rbScheduleSave];
     return YES;
 }
 
@@ -352,6 +542,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     self.countLabel.text = self.history.count
         ? [NSString stringWithFormat:@"%lu 条", (unsigned long)self.history.count]
         : @"";
+    [self rbUpdateClearButton];
 }
 
 // Each row deliberately reuses 'RDB5' so the container's hitTest whitelist and
@@ -380,9 +571,26 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     [row addGestureRecognizer:press];
 
     UILabel *typeL = [[UILabel alloc] init];
-    typeL.text = item.type;
     typeL.font = [UIFont systemFontOfSize:(_styleCompact ? 10 : 11) weight:UIFontWeightSemibold];
-    typeL.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.66];
+    typeL.adjustsFontSizeToFitWidth = YES;
+    typeL.minimumScaleFactor = 0.7;
+    // 0.6.26: a pinned row shows a pin in the card's accent colour.
+    if (item.pinned) {
+        NSTextAttachment *pin = [[NSTextAttachment alloc] init];
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:(_styleCompact ? 10 : 11)
+                                                            weight:UIFontWeightSemibold];
+        pin.image = [[UIImage systemImageNamed:@"pin.fill" withConfiguration:cfg]
+                     imageWithTintColor:[UIColor systemTealColor]
+                          renderingMode:UIImageRenderingModeAlwaysOriginal];
+        typeL.attributedText = pin.image
+            ? [NSAttributedString attributedStringWithAttachment:pin]
+            : [[NSAttributedString alloc] initWithString:@"置顶"];
+        typeL.textColor = [UIColor systemTealColor];
+    } else {
+        typeL.text = item.type;
+        typeL.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.66];
+    }
     typeL.textAlignment = NSTextAlignmentCenter;
     [typeL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [typeL setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -395,7 +603,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     previewL.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.94];
 
     UILabel *timeL = [[UILabel alloc] init];
-    timeL.text = item.time ?: @"";
+    timeL.text = RBClipboardTimeText(item.date);
     timeL.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
     timeL.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.50];
     [timeL setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -492,8 +700,10 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     CGFloat pad = 16.0;
     CGFloat contentY = 12.0 + 20.0 + 10.0;
     CGFloat contentW = maxW - pad * 2;
-    CGFloat imgMaxH = availH * 0.55;
-    CGFloat textMaxH = availH * 0.70;
+    // 0.6.26: an action bar sits under the content.
+    CGFloat barH = 34.0, barGap = 12.0;
+    CGFloat imgMaxH = MAX(availH * 0.55 - barH - barGap, 80.0);
+    CGFloat textMaxH = MAX(availH * 0.70 - barH - barGap, 60.0);
 
     UIView *panel = [[UIView alloc] initWithFrame:CGRectZero];
     panel.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
@@ -504,7 +714,8 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     panel.clipsToBounds = YES;
 
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, 12.0, contentW, 20.0)];
-    title.text = [NSString stringWithFormat:@"%@ · %@", item.type, item.time ?: @""];
+    title.text = [NSString stringWithFormat:@"%@%@ · %@", item.pinned ? @"置顶 · " : @"",
+                  item.type, RBClipboardTimeText(item.date)];
     title.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     title.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.66];
     [panel addSubview:title];
@@ -553,6 +764,49 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
         panelH = contentY + textH + pad;
     }
 
+    // 0.6.26: action bar. Contextual actions first, then the usual three.
+    NSMutableArray<NSNumber *> *acts = [NSMutableArray array];
+    if (item.code.length) [acts addObject:@(RBClipActionCode)];
+    if (item.openURL) [acts addObject:@(RBClipActionOpen)];
+    if (item.phone.length) [acts addObject:@(RBClipActionCall)];
+    [acts addObject:@(RBClipActionRestore)];
+    if (![item.payload isKindOfClass:[UIImage class]]) [acts addObject:@(RBClipActionPin)];
+    [acts addObject:@(RBClipActionDelete)];
+    UIStackView *bar = [[UIStackView alloc] initWithFrame:
+                        CGRectMake(pad, panelH - pad + barGap, contentW, barH)];
+    bar.axis = UILayoutConstraintAxisHorizontal;
+    bar.distribution = UIStackViewDistributionFillEqually;
+    bar.spacing = 6.0;
+    for (NSNumber *a in acts) {
+        RBClipAction act = (RBClipAction)a.integerValue;
+        NSString *t = @"";
+        switch (act) {
+            case RBClipActionRestore: t = @"回填"; break;
+            case RBClipActionPin:     t = item.pinned ? @"取消置顶" : @"置顶"; break;
+            case RBClipActionDelete:  t = @"删除"; break;
+            case RBClipActionOpen:    t = @"打开链接"; break;
+            case RBClipActionCall:    t = @"拨打"; break;
+            case RBClipActionCode:    t = @"复制验证码"; break;
+        }
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.tag = kRBClipActionBase + act;
+        [b setTitle:t forState:UIControlStateNormal];
+        UIColor *fg = (act == RBClipActionDelete) ? [UIColor systemRedColor] : [UIColor whiteColor];
+        [b setTitleColor:fg forState:UIControlStateNormal];
+        [b setTitleColor:[fg colorWithAlphaComponent:0.5] forState:UIControlStateHighlighted];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        b.titleLabel.adjustsFontSizeToFitWidth = YES;
+        b.titleLabel.minimumScaleFactor = 0.75;
+        b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.12];
+        b.layer.cornerRadius = 9.0;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        [b addTarget:self action:@selector(rbPreviewAction:) forControlEvents:UIControlEventTouchUpInside];
+        [bar addArrangedSubview:b];
+    }
+    [panel addSubview:bar];
+    panelH += barGap + barH;
+    self.previewItem = item;
+
     if (panelH > availH) panelH = availH;
     panel.frame = CGRectMake((win.bounds.size.width - maxW) / 2.0, panelTop,
                              maxW, panelH);
@@ -569,6 +823,94 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
         overlay.alpha = 1.0;
         panel.transform = CGAffineTransformIdentity;
     } completion:nil];
+}
+
+- (void)rbPreviewAction:(UIButton *)sender {
+    RBClipAction act = (RBClipAction)(sender.tag - kRBClipActionBase);
+    RBClipboardItem *item = self.previewItem;
+    self.previewItem = nil;
+    [self rbDismissPreview:YES];
+    NSUInteger index = item ? [self.history indexOfObjectIdenticalTo:item] : NSNotFound;
+    if (index == NSNotFound) return;
+    switch (act) {
+        case RBClipActionRestore:
+            [self rbRestoreAtIndex:index];
+            break;
+        case RBClipActionCode: {
+            UIPasteboard *pb = [UIPasteboard generalPasteboard];
+            pb.string = item.code;
+            self.suppressCapture = YES;
+            self.lastChangeCount = pb.changeCount;
+            break;
+        }
+        case RBClipActionPin:
+            if (!item.pinned && [self rbPinnedCount] >= kRBPinCap) break;
+            item.pinned = !item.pinned;
+            [self.history removeObjectAtIndex:index];
+            // Newly pinned goes to the top; unpinned goes to the top of the rest.
+            [self.history insertObject:item atIndex:(item.pinned ? 0 : [self rbPinnedCount])];
+            [self rbNormalizeHistory];
+            [self rbScheduleSave];
+            [self rbRenderRows];
+            break;
+        case RBClipActionDelete:
+            [self.history removeObjectAtIndex:index];
+            [self rbScheduleSave];
+            [self rbRenderRows];
+            break;
+        case RBClipActionOpen:
+            RBCollapseAndOpenURL(item.openURL);
+            break;
+        case RBClipActionCall: {
+            NSCharacterSet *keep = [NSCharacterSet characterSetWithCharactersInString:@"+0123456789"];
+            NSString *digits = [[item.phone componentsSeparatedByCharactersInSet:keep.invertedSet]
+                                componentsJoinedByString:@""];
+            NSURL *u = digits.length ? [NSURL URLWithString:[@"tel:" stringByAppendingString:digits]] : nil;
+            if (u) RBCollapseAndOpenURL(u);
+            break;
+        }
+    }
+}
+
+// 0.6.26: header "清空" clears everything but pinned items. First tap arms
+// ("确认清空"), a second tap within 2.5s clears.
+- (void)rbClearTapped:(UIButton *)sender {
+    (void)sender;
+    if (!self.clearArmed) {
+        self.clearArmed = YES;
+        [self.clearButton setTitle:@"确认清空" forState:UIControlStateNormal];
+        [self.clearButton setTitleColor:[UIColor systemRedColor] forState:UIControlStateNormal];
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            __strong typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.clearArmed) return;
+            strongSelf.clearArmed = NO;
+            [strongSelf rbUpdateClearButton];
+        });
+    } else {
+        self.clearArmed = NO;
+        NSIndexSet *drop = [self.history indexesOfObjectsPassingTest:
+                            ^BOOL(RBClipboardItem *it, NSUInteger i, BOOL *stop) {
+            (void)i; (void)stop;
+            return !it.pinned;
+        }];
+        [self.history removeObjectsAtIndexes:drop];
+        [self rbScheduleSave];
+        [self rbRenderRows];
+    }
+    [self rbScheduleDisarm];
+}
+
+- (void)rbUpdateClearButton {
+    if (!self.clearButton) return;
+    BOOL any = (self.history.count > [self rbPinnedCount]);
+    self.clearButton.hidden = !any;
+    if (!self.clearArmed) {
+        [self.clearButton setTitle:@"清空" forState:UIControlStateNormal];
+        [self.clearButton setTitleColor:[[UIColor whiteColor] colorWithAlphaComponent:0.62]
+                               forState:UIControlStateNormal];
+    }
 }
 
 - (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture {
@@ -658,7 +1000,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     headerRow.axis = UILayoutConstraintAxisHorizontal;
     headerRow.alignment = UIStackViewAlignmentCenter;
     headerRow.spacing = 8;
-    headerRow.userInteractionEnabled = NO;
+    headerRow.userInteractionEnabled = YES;
 
     UILabel *header = [[UILabel alloc] init];
     RBThemeStyleHeader(header, @"剪贴板历史", @"doc.on.clipboard.fill", [UIColor systemTealColor], _styleCompact);
@@ -672,6 +1014,22 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     [self.countLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
                                                      forAxis:UILayoutConstraintAxisHorizontal];
     [headerRow addArrangedSubview:self.countLabel];
+
+    // 0.6.26: clear button. 'RDB5' so the container's hitTest lets it through.
+    UIButton *clear = [UIButton buttonWithType:UIButtonTypeCustom];
+    clear.tag = kRBClipboardTag;
+    clear.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    [clear setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [clear setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                           forAxis:UILayoutConstraintAxisHorizontal];
+    [clear addTarget:self action:@selector(rbTouchDown:) forControlEvents:UIControlEventTouchDown];
+    [clear addTarget:self action:@selector(rbClearTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [clear addTarget:self action:@selector(rbScheduleDisarm)
+    forControlEvents:(UIControlEventTouchCancel | UIControlEventTouchUpOutside)];
+    [headerRow addArrangedSubview:clear];
+    self.clearButton = clear;
+    self.clearArmed = NO;
+    [self rbUpdateClearButton];
     [self.contentStack addArrangedSubview:headerRow];
 }
 

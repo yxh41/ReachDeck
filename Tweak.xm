@@ -62,6 +62,11 @@ static NSArray *rbCustomApps = nil;
 // an upgrade (or a hand-edited/partial plist) can never break the deck.
 static NSArray<NSString *> *rbCardOrder = nil;
 static BOOL rbHideSystemServices = NO;
+// 0.6.26: quick-controls tile choice, brightness row, clipboard persistence.
+static NSArray<NSString *> *rbQuickOrder = nil;
+static NSArray<NSString *> *rbQuickHidden = nil;
+static BOOL rbQuickBrightness = NO;
+static BOOL rbClipboardPersist = YES;
 static BOOL rbCardAtBottom = YES;         // 0.2.1: derived from cardAtTop (default off => bottom)
 // 0.2.19 style: defaults reproduce the pre-style look exactly.
 static CGFloat rbStyleOpacity = 0.72;
@@ -151,6 +156,7 @@ static void RBRebuildCards(void) {
     }
     if (rbCardQuick) {
         if (!quickCard) quickCard = [[RBQuickControlsCard alloc] init];
+        [quickCard rbSetTileOrder:rbQuickOrder hidden:rbQuickHidden brightness:rbQuickBrightness];
         [cards addObject:quickCard];
     }
     if (rbCardPrivacy) {
@@ -166,6 +172,7 @@ static void RBRebuildCards(void) {
         if (!clipboardCard) clipboardCard = [[RBClipboardCard alloc] init];
         [cards addObject:clipboardCard];
     }
+    if (clipboardCard) [clipboardCard rbSetPersistEnabled:rbClipboardPersist];
     // 0.6.15: the card object outlives its switch (statics keep state across
     // toggles), so its 2s pasteboard poll used to keep running after the card
     // or the whole tweak was turned off. Stop it whenever it cannot be shown.
@@ -244,6 +251,11 @@ static void RBReadPrefs(void) {
     id orderList = d[@"cardOrder"];
     rbCardOrder = [orderList isKindOfClass:[NSArray class]] ? [orderList copy] : nil;
     rbHideSystemServices = d[@"hideSystemServices"] ? [d[@"hideSystemServices"] boolValue] : NO;
+    id qo = d[@"quickOrder"], qh = d[@"quickHidden"];
+    rbQuickOrder = [qo isKindOfClass:[NSArray class]] ? [qo copy] : nil;
+    rbQuickHidden = [qh isKindOfClass:[NSArray class]] ? [qh copy] : nil;
+    rbQuickBrightness = d[@"quickBrightness"] ? [d[@"quickBrightness"] boolValue] : NO;
+    rbClipboardPersist = d[@"clipboardPersist"] ? [d[@"clipboardPersist"] boolValue] : YES;
     // 0.2.1: the UI switch is "cardAtTop" (off = bottom, the visible band on this
     // device). Honour the old cardAtBottom key too for users upgrading from 0.1.x.
     rbCardAtBottom = d[@"cardAtTop"] ? ![d[@"cardAtTop"] boolValue]

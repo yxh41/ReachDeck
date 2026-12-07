@@ -3,6 +3,7 @@
 
 // 0.6.18: theme generation this card was last built for (one instance per card type).
 static NSUInteger sRBThemeGen = 0;
+#import <dlfcn.h>          // 0.6.26: SBSOpenSensitiveURLAndUnlock
 #import <math.h>          // 0.3.1: floor/fabs for the height-driven row cap
 #import <objc/runtime.h>
 #import <objc/message.h>   // objc_msgSend for SBWorkspace openApplicationWithBundleID:
@@ -465,6 +466,39 @@ void RBPrivacyCancelInteraction(void) {
     });
 }
 
+// 0.6.26: SpringBoardServices' own "open this URL, unlocking if needed" --
+// the call SpringBoard-side code uses for prefs: and tel: URLs. Falls back to
+// UIApplication's openURL when the symbol is missing.
+typedef BOOL (*RBOpenSensitiveFn)(CFURLRef url, BOOL unlock);
+static RBOpenSensitiveFn RBOpenSensitiveURLFn(void) {
+    static RBOpenSensitiveFn fn = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (h) fn = (RBOpenSensitiveFn)dlsym(h, "SBSOpenSensitiveURLAndUnlock");
+    });
+    return fn;
+}
+
+void RBCollapseAndOpenURL(NSURL *url) {
+    if (!url) return;
+    rbPrivacyInteractionActive = NO;
+    if (rbActivePrivacyCard) [rbActivePrivacyCard rbDismissRowMenu:nil];
+    rbPrivacyInteractionActive = NO;
+    Class mgrCls = objc_getClass("SBReachabilityManager");
+    id mgr = mgrCls ? [mgrCls performSelector:@selector(sharedInstance)] : nil;
+    if (mgr && [mgr respondsToSelector:@selector(deactivateReachability)]) {
+        [mgr performSelector:@selector(deactivateReachability)];
+    }
+    NSURL *pending = [url copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        RBOpenSensitiveFn fn = RBOpenSensitiveURLFn();
+        if (fn && fn((__bridge CFURLRef)pending, YES)) return;
+        [[UIApplication sharedApplication] openURL:pending options:@{} completionHandler:nil];
+    });
+}
+
 - (void)performLaunchForBundle:(NSString *)bundle {
     // 0.2.11 root cause (from the 0.2.10 probe): reachability was ALREADY active=0
     // at +0.1s and stayed 0 through +2.0s, yet ok=0 and the app took seconds.
@@ -614,8 +648,9 @@ void RBPrivacyCancelInteraction(void) {
     rbPrivacyInteractionActive = YES;
 
     CGFloat itemH = 28.0;
+    // 0.6.26: + jump straight to the matching privacy list in Settings.
     NSArray *titles = @[@"复制 Bundle ID", @"复制应用名称", @"打开这个 App",
-                        @"复制状态摘要"];
+                        @"复制状态摘要", @"隐私权限设置"];
     CGFloat menuW = 188.0;
     CGFloat menuH = titles.count * itemH + 12.0; // 124pt
 
@@ -746,6 +781,14 @@ void RBPrivacyCancelInteraction(void) {
             [UIPasteboard generalPasteboard].string = summary;
 
             [self rbShowCopiedToast:summary];
+            break;
+        }
+        case 4: {
+            // Camera rows go to Privacy > Camera, everything else to Microphone.
+            BOOL cam = ([row[@"raw"] longLongValue] == 1);
+            NSString *u = cam ? @"prefs:root=Privacy&path=CAMERA"
+                              : @"prefs:root=Privacy&path=MICROPHONE";
+            RBCollapseAndOpenURL([NSURL URLWithString:u]);
             break;
         }
         default:
@@ -1088,7 +1131,25 @@ void RBPrivacyCancelInteraction(void) {
     dot.translatesAutoresizingMaskIntoConstraints = NO;
     dot.layer.cornerRadius = 5;
     BOOL isCamera = ([row[@"raw"] longLongValue] == 1);
-    dot.backgroundColor = isCamera ? [UIColor systemGreenColor] : [UIColor systemOrangeColor];
+    UIColor *dotColor = isCamera ? [UIColor systemGreenColor] : [UIColor systemOrangeColor];
+    // 0.6.26: in use right now = solid dot that breathes; only used recently =
+    // a hollow ring, so the two states read apart at a glance.
+    if ([row[@"active"] boolValue]) {
+        dot.backgroundColor = dotColor;
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        pulse.fromValue = @1.0;
+        pulse.toValue = @0.35;
+        pulse.duration = 0.9;
+        pulse.autoreverses = YES;
+        pulse.repeatCount = HUGE_VALF;
+        pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        pulse.removedOnCompletion = NO;
+        [dot.layer addAnimation:pulse forKey:@"rbPulse"];
+    } else {
+        dot.backgroundColor = [UIColor clearColor];
+        dot.layer.borderWidth = 1.5;
+        dot.layer.borderColor = [dotColor colorWithAlphaComponent:0.8].CGColor;
+    }
     [box addSubview:dot];
 
     UILabel *title = [[UILabel alloc] init];

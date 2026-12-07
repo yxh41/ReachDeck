@@ -23,6 +23,9 @@ extern void RBPrivacyCancelInteraction(void);
 // tap A can no longer disarm (and close the row menu of) a newer touch B.
 extern NSUInteger RBPrivacyInteractionGeneration(void);
 extern void RBPrivacyCancelInteractionIfCurrent(NSUInteger generation);
+// 0.6.26: collapse Reachability on purpose, then open a URL (http, tel:,
+// prefs:) once the exit transaction has settled. Implemented in RBPrivacyCard.m.
+extern void RBCollapseAndOpenURL(NSURL *url);
 #ifdef __cplusplus
 }
 #endif

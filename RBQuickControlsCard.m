@@ -133,6 +133,11 @@ typedef NS_ENUM(NSUInteger, RBQuickToggle) {
 };
 _Static_assert(RBQCount == 9, "names/icons/fallbacks arrays must match RBQCount");
 
+// 0.6.26: stable ids for Settings (order + hidden list). Same order as the enum.
+static NSString *const kRBQIds[] = {
+    @"flashlight", @"ringer", @"lowpower", @"dark", @"orient", @"lock",
+    @"record", @"mediamute", @"location"
+};
 static NSString *const kRBQNames[] = {
     @"手电筒", @"静音", @"低电量", @"深浅模式", @"方向锁", @"锁屏",
     @"录屏", @"媒体静音", @"定位"
@@ -678,6 +683,10 @@ static NSUInteger const kRBQTilesPerRow = 3;
 @property (nonatomic, assign) BOOL styleCompact;
 @property (nonatomic, strong) NSMutableArray<UIControl *> *tiles;
 @property (nonatomic, strong) NSMutableArray<UILabel *> *stateLabels;
+// 0.6.26
+@property (nonatomic, copy) NSArray<NSNumber *> *visible;   // enum indices, in order
+@property (nonatomic, assign) BOOL showBrightness;
+@property (nonatomic, strong) UISlider *brightnessSlider;
 @end
 
 @implementation RBQuickControlsCard
@@ -696,6 +705,35 @@ static NSUInteger const kRBQTilesPerRow = 3;
 }
 
 - (void)rbRefresh { [self refreshStates]; }
+
+- (void)rbSetTileOrder:(NSArray<NSString *> *)order
+                hidden:(NSArray<NSString *> *)hidden
+            brightness:(BOOL)brightness {
+    NSMutableArray<NSNumber *> *vis = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    NSSet *hide = [hidden isKindOfClass:[NSArray class]] ? [NSSet setWithArray:hidden] : [NSSet set];
+    NSMutableArray *ids = [NSMutableArray array];
+    if ([order isKindOfClass:[NSArray class]]) [ids addObjectsFromArray:order];
+    for (NSUInteger i = 0; i < RBQCount; i++) [ids addObject:kRBQIds[i]];  // anything missing
+    for (id ident in ids) {
+        if (![ident isKindOfClass:[NSString class]]) continue;
+        for (NSUInteger i = 0; i < RBQCount; i++) {
+            if (![kRBQIds[i] isEqualToString:ident]) continue;
+            if ([seen containsObject:@(i)] || [hide containsObject:ident]) break;
+            [seen addObject:@(i)];
+            [vis addObject:@(i)];
+            break;
+        }
+    }
+    if ([vis isEqualToArray:(self.visible ?: @[])] && brightness == self.showBrightness && self.visible) return;
+    self.visible = vis;
+    self.showBrightness = brightness;
+    // Rebuild on the next mount.
+    self.view = nil;
+    self.tiles = nil;
+    self.stateLabels = nil;
+    self.brightnessSlider = nil;
+}
 
 - (void)setStyleOpacity:(CGFloat)opacity corner:(CGFloat)corner border:(CGFloat)border compact:(BOOL)compact {
     if (opacity < 0.2) opacity = 0.2;
@@ -716,6 +754,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
     self.view = nil;
     self.tiles = nil;
     self.stateLabels = nil;
+    self.brightnessSlider = nil;
 }
 
 - (UIControl *)rbMakeTileAtIndex:(NSUInteger)idx side:(CGFloat)side {
@@ -806,18 +845,49 @@ static NSUInteger const kRBQTilesPerRow = 3;
 
     // 0.6.4: 9 tiles = 3 rows of 3. Built generically so adding a tile only
     // means extending the enum/tables, not rewriting row wiring again.
-    NSUInteger rowCount = (RBQCount + kRBQTilesPerRow - 1) / kRBQTilesPerRow;
-    NSMutableArray<UIStackView *> *rows = [NSMutableArray arrayWithCapacity:rowCount];
+    // 0.6.26: only the tiles chosen in Settings, in that order; a short last
+    // row is padded with empty slots so every tile keeps the same width.
+    NSArray<NSNumber *> *vis = self.visible;
+    if (!vis) {
+        NSMutableArray *all = [NSMutableArray array];
+        for (NSUInteger i = 0; i < RBQCount; i++) [all addObject:@(i)];
+        vis = all;
+    }
+    NSUInteger rowCount = (vis.count + kRBQTilesPerRow - 1) / kRBQTilesPerRow;
+    NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithCapacity:rowCount + 1];
     for (NSUInteger r = 0; r < rowCount; r++) {
         UIStackView *row = [self rbMakeRow];
         [rows addObject:row];
         [root addSubview:row];
     }
-    for (NSUInteger i = 0; i < RBQCount; i++) {
+    for (NSUInteger k = 0; k < vis.count; k++) {
+        NSUInteger i = vis[k].unsignedIntegerValue;
         UIControl *tile = [self rbMakeTileAtIndex:i side:38.0];
-        [rows[i / kRBQTilesPerRow] addArrangedSubview:tile];
+        [(UIStackView *)rows[k / kRBQTilesPerRow] addArrangedSubview:tile];
         [self.tiles addObject:tile];
         [self.stateLabels addObject:[tile viewWithTag:1003]];
+    }
+    if (rowCount > 0) {
+        UIStackView *last = (UIStackView *)rows.lastObject;
+        while (last.arrangedSubviews.count < kRBQTilesPerRow) {
+            UIView *gap = [[UIView alloc] initWithFrame:CGRectZero];
+            gap.userInteractionEnabled = NO;
+            [last addArrangedSubview:gap];
+        }
+    }
+    if (self.showBrightness) {
+        UIView *bRow = [self rbMakeBrightnessRow];
+        [rows addObject:bRow];
+        [root addSubview:bRow];
+    }
+    if (rows.count == 0) {
+        UILabel *hint = [[UILabel alloc] initWithFrame:CGRectZero];
+        hint.text = @"在设置里选择要显示的开关";
+        hint.font = [UIFont systemFontOfSize:12];
+        hint.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
+        hint.translatesAutoresizingMaskIntoConstraints = NO;
+        [rows addObject:hint];
+        [root addSubview:hint];
     }
 
     [root addSubview:header];
@@ -826,9 +896,9 @@ static NSUInteger const kRBQTilesPerRow = 3;
         [header.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:pad + 1.0],
         [header.trailingAnchor constraintLessThanOrEqualToAnchor:root.trailingAnchor constant:-(pad + 1.0)],
         nil];
-    UIStackView *prev = nil;
+    UIView *prev = nil;
     for (NSUInteger r = 0; r < rows.count; r++) {
-        UIStackView *row = rows[r];
+        UIView *row = rows[r];
         [cs addObject:[row.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:pad]];
         [cs addObject:[row.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-pad]];
         [cs addObject:[row.topAnchor constraintEqualToAnchor:(prev ? prev.bottomAnchor : header.bottomAnchor)
@@ -842,14 +912,61 @@ static NSUInteger const kRBQTilesPerRow = 3;
 
 - (void)refreshStates {
     if (!self.tiles) return;
-    for (NSUInteger i = 0; i < self.tiles.count && i < self.stateLabels.count; i++) {
-        UILabel *lab = self.stateLabels[i];
+    if (self.brightnessSlider && !self.brightnessSlider.tracking) {
+        self.brightnessSlider.value = (float)[UIScreen mainScreen].brightness;
+    }
+    for (NSUInteger k = 0; k < self.tiles.count && k < self.stateLabels.count; k++) {
+        UILabel *lab = self.stateLabels[k];
+        NSUInteger i = (NSUInteger)(self.tiles[k].tag - kRBQTileTag);
+        if (i >= RBQCount) continue;
         if (!rbq_hasPersistentState(i)) { lab.text = @"点按"; continue; }
         BOOL on = rbq_readState(i);
         lab.text = on ? @"开" : @"关";
         lab.textColor = on ? [[UIColor colorWithRed:0.35 green:0.9 blue:0.55 alpha:1.0] colorWithAlphaComponent:0.95]
                            : [[UIColor whiteColor] colorWithAlphaComponent:0.55];
     }
+}
+
+#pragma mark brightness (0.6.26)
+
+- (UIView *)rbMakeBrightnessRow {
+    UIStackView *row = [[UIStackView alloc] initWithFrame:CGRectZero];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 8.0;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIFontWeightSemibold];
+    UIImageView *lo = [[UIImageView alloc] initWithImage:
+                       [UIImage systemImageNamed:@"sun.min.fill" withConfiguration:cfg]];
+    UIImageView *hi = [[UIImageView alloc] initWithImage:
+                       [UIImage systemImageNamed:@"sun.max.fill" withConfiguration:cfg]];
+    lo.tintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.7];
+    hi.tintColor = [UIColor whiteColor];
+    for (UIImageView *iv in @[lo, hi]) {
+        iv.contentMode = UIViewContentModeCenter;
+        [iv setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    }
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectZero];
+    slider.minimumValue = 0.0f;
+    slider.maximumValue = 1.0f;
+    slider.value = (float)[UIScreen mainScreen].brightness;
+    slider.minimumTrackTintColor = [UIColor systemOrangeColor];
+    slider.maximumTrackTintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22];
+    [slider addTarget:self action:@selector(rbTileDown:) forControlEvents:UIControlEventTouchDown];
+    [slider addTarget:self action:@selector(rbBrightnessChanged:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(rbTileCancel:)
+     forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
+    self.brightnessSlider = slider;
+    [row addArrangedSubview:lo];
+    [row addArrangedSubview:slider];
+    [row addArrangedSubview:hi];
+    return row;
+}
+
+- (void)rbBrightnessChanged:(UISlider *)slider {
+    RBPrivacyArmInteraction();
+    [UIScreen mainScreen].brightness = slider.value;
 }
 
 #pragma mark touch — arm interaction so Reachability doesn't collapse mid-tap

@@ -1,7 +1,9 @@
-// Clipboard history card — keeps a short in-memory list of recent clipboard
-// items (text / image / link) and restores any of them with a single tap.
-// Contents are never written to disk and never logged (only type + length),
-// matching the privacy stance of the original single-item card.
+// Clipboard history card — keeps a short list of recent clipboard items
+// (text / image / link) and restores any of them with a single tap.
+// 0.6.26: text and link items can be saved to a 0600 plist in SpringBoard's
+// home so they survive a respring (setting "clipboardPersist", default on).
+// Images stay in memory only. Concealed / password-manager items are never
+// captured at all. Nothing is ever logged.
 
 #import <UIKit/UIKit.h>
 #import "RBCardProtocol.h"
@@ -15,5 +17,8 @@
 /// whenever the card is disabled or ReachDeck itself is switched off; history
 /// already captured is kept in memory so turning it back on loses nothing.
 - (void)rbSetCaptureEnabled:(BOOL)enabled;
+
+/// 0.6.26: save text / link history to disk. Turning it off deletes the file.
+- (void)rbSetPersistEnabled:(BOOL)enabled;
 
 @end

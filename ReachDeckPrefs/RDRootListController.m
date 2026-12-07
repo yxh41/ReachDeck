@@ -1,6 +1,7 @@
 #import "RDRootListController.h"
 #import "RDAppPickerController.h"
 #import "RDCardOrderController.h"
+#import "RDQuickTilesController.h"
 #import "RDShared.h"
 
 // Present on PSListController since iOS 7; declared here so the build does not
@@ -24,6 +25,9 @@ static NSDictionary<NSString *, NSArray *> *RDRowIcons(void) {
         @"cardDockApps":       @[@"square.grid.2x2.fill",      [UIColor systemBlueColor]],
         @"rdAppPickerLink":    @[@"checklist",                 [UIColor systemBlueColor]],
         @"cardQuick":          @[@"switch.2",                  [UIColor systemOrangeColor]],
+        @"rdQuickTilesLink":   @[@"square.grid.3x3.fill",      [UIColor systemOrangeColor]],
+        @"quickBrightness":    @[@"sun.max.fill",              [UIColor systemOrangeColor]],
+        @"clipboardPersist":   @[@"internaldrive.fill",        [UIColor systemTealColor]],
         @"cardPrivacy":        @[@"eye.fill",                  [UIColor systemGreenColor]],
         @"hideSystemServices": @[@"gearshape.fill",            [UIColor systemGrayColor]],
         @"privacyAutoPop":     @[@"arrow.up.square.fill",      [UIColor systemGreenColor]],
@@ -40,6 +44,9 @@ static NSDictionary<NSString *, NSString *> *RDParentOf(void) {
         @"rdAppPickerLink":    @"cardDockApps",
         @"hideSystemServices": @"cardPrivacy",
         @"privacyAutoPop":     @"cardPrivacy",
+        @"rdQuickTilesLink":   @"cardQuick",
+        @"quickBrightness":    @"cardQuick",
+        @"clipboardPersist":   @"cardClipboard",
     };
 }
 
@@ -67,6 +74,9 @@ static BOOL RDBoolSetting(NSDictionary *settings, NSString *key, BOOL fallback) 
             } else if ([ident isEqualToString:@"rdCardOrderLink"]) {
                 [spec setButtonAction:@selector(rdOpenCardOrder)];
                 self.rdOrderLink = spec;
+            } else if ([ident isEqualToString:@"rdQuickTilesLink"]) {
+                [spec setButtonAction:@selector(rdOpenQuickTiles)];
+                self.rdTilesLink = spec;
             } else if ([ident isEqualToString:@"rdResetLink"]) {
                 [spec setButtonAction:@selector(rdConfirmReset)];
             }
@@ -87,6 +97,7 @@ static BOOL RDBoolSetting(NSDictionary *settings, NSString *key, BOOL fallback) 
     [self rdApplyDependencies:YES];
     if (self.rdPickerLink) [self reloadSpecifier:self.rdPickerLink animated:NO];
     if (self.rdOrderLink) [self reloadSpecifier:self.rdOrderLink animated:NO];
+    if (self.rdTilesLink) [self reloadSpecifier:self.rdTilesLink animated:NO];
 }
 
 #pragma mark - header
@@ -204,7 +215,8 @@ static BOOL RDBoolSetting(NSDictionary *settings, NSString *key, BOOL fallback) 
     PSSpecifier *spec = [self respondsToSelector:@selector(specifierAtIndexPath:)]
         ? [self specifierAtIndexPath:indexPath] : nil;
     NSString *ident = [spec propertyForKey:@"id"];
-    if ([ident isEqualToString:@"rdAppPickerLink"] || [ident isEqualToString:@"rdCardOrderLink"]) {
+    if ([ident isEqualToString:@"rdAppPickerLink"] || [ident isEqualToString:@"rdCardOrderLink"] ||
+        [ident isEqualToString:@"rdQuickTilesLink"]) {
         cell.accessoryView = [self rdAccessoryWithValue:[self rdValueTextForLink:ident]];
     }
     return cell;
@@ -223,7 +235,8 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     if ([ident isEqualToString:@"rdResetLink"]) {
         cell.textLabel.textColor = [UIColor systemRedColor];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
-    } else if ([ident isEqualToString:@"rdAppPickerLink"] || [ident isEqualToString:@"rdCardOrderLink"]) {
+    } else if ([ident isEqualToString:@"rdAppPickerLink"] || [ident isEqualToString:@"rdCardOrderLink"] ||
+        [ident isEqualToString:@"rdQuickTilesLink"]) {
         NSNumber *enabled = [spec propertyForKey:@"enabled"];
         BOOL on = !enabled || enabled.boolValue;
         cell.textLabel.textColor = on ? [UIColor labelColor] : [UIColor tertiaryLabelColor];
@@ -236,6 +249,11 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         id list = settings[@"cardCustomApps"];
         NSUInteger count = [list isKindOfClass:[NSArray class]] ? [(NSArray *)list count] : 0;
         return count ? [NSString stringWithFormat:@"%lu 个", (unsigned long)count] : @"跟随 Dock";
+    }
+    if ([ident isEqualToString:@"rdQuickTilesLink"]) {
+        id hid = settings[@"quickHidden"];
+        NSUInteger off = [hid isKindOfClass:[NSArray class]] ? [(NSArray *)hid count] : 0;
+        return [NSString stringWithFormat:@"%lu 个", (unsigned long)(off >= 9 ? 0 : 9 - off)];
     }
     // Card order: how many cards are switched on right now.
     NSUInteger on = 0;
@@ -285,6 +303,11 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     [self.navigationController pushViewController:order animated:YES];
 }
 
+- (void)rdOpenQuickTiles {
+    RDQuickTilesController *tiles = [[RDQuickTilesController alloc] init];
+    [self.navigationController pushViewController:tiles animated:YES];
+}
+
 - (void)rdConfirmReset {
     UIAlertController *alert =
         [UIAlertController alertControllerWithTitle:@"恢复默认设置？"
@@ -314,6 +337,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     _specifiers = nil;
     self.rdPickerLink = nil;
     self.rdOrderLink = nil;
+    self.rdTilesLink = nil;
     [self reloadSpecifiers];
 }
 
