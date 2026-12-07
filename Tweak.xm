@@ -13,7 +13,35 @@
 
 // 0.6.18: a handful of lines for the swipe / dismiss path only, so a field
 // report can say which side won. Read with: oslog | grep ReachDeck
-#define RDLog(fmt, ...) NSLog(@"[ReachDeck] " fmt, ##__VA_ARGS__)
+// 0.6.19: also appended to ~/Documents/ReachDeck.log (= /var/mobile/Documents)
+// so a field report needs only Filza, not a live terminal.
+static void RDLogLine(NSString *line) {
+    NSLog(@"[ReachDeck] %@", line);
+    static dispatch_queue_t q;
+    static NSDateFormatter *df;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("reachdeck.log", DISPATCH_QUEUE_SERIAL);
+        df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"HH:mm:ss.SSS";
+    });
+    NSString *stamp = [df stringFromDate:[NSDate date]];
+    dispatch_async(q, ^{
+        NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReachDeck.log"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        if (!attrs || [attrs fileSize] > 256 * 1024) {
+            [fm createFileAtPath:path contents:[NSData data] attributes:nil];
+        }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) return;
+        [fh seekToEndOfFile];
+        [fh writeData:[[NSString stringWithFormat:@"%@ %@\n", stamp, line]
+                          dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    });
+}
+#define RDLog(fmt, ...) RDLogLine([NSString stringWithFormat:fmt, ##__VA_ARGS__])
 
 // ============================================================================
 // ReachDeck — pluggable HUD for the Reachability window's empty half.
@@ -297,6 +325,13 @@ static void RBPinGlass(UIView *glass, UIView *host) {
 // card switched off live). Before, the live-disable path returned early from
 // addRBContainer and left the old deck mounted until the panel closed.
 static void RBUnmountDeck(void) {
+    if (rbContainer) {
+        // 0.6.19: who closed the panel. The top frames name the dismiss path.
+        NSArray<NSString *> *st = [NSThread callStackSymbols];
+        RDLog(@"deck unmount, stack:\n%@",
+              [[st subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)18, st.count))]
+                  componentsJoinedByString:@"\n"]);
+    }
     rbStickyRow = nil;
     rbPeekTap = nil;
     rbPeekLabel = nil;
@@ -1390,7 +1425,12 @@ static UIView *RBLiveCardView(void) {
         RDLog(@"deactivateReachability swallowed (card interaction)");
         return;
     }
-    if (rbEnabled && rbContainer) RDLog(@"deactivateReachability passed through");
+    if (rbEnabled && rbContainer) {
+        NSArray<NSString *> *st = [NSThread callStackSymbols];
+        RDLog(@"deactivateReachability passed through, stack:\n%@",
+              [[st subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)14, st.count))]
+                  componentsJoinedByString:@"\n"]);
+    }
 
     %orig;
 }
@@ -1468,12 +1508,7 @@ static UIView *RBLiveCardView(void) {
 // band to _topWallpaperEffectView by itself. Bridge only when the inner hitTest
 // lands on one of OUR tagged rows; every other touch keeps the original result,
 // so Reachability gestures are untouched.
-%group RBHitTest
-
-%hook SBReachabilityWindow
-
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *candidate = %orig;
+static UIView *RBWindowHit(UIWindow *win, CGPoint point, UIEvent *event, UIView *candidate) {
     if (!rbTopEffect || !rbContainer) return candidate;
 
     // 0.2.7 FIX: ReachPlayer's emptyView trick. During the reachability slide the
@@ -1491,7 +1526,7 @@ static UIView *RBLiveCardView(void) {
 
     if (candidate && [candidate isDescendantOfView:rbContainer]) return candidate;
 
-    CGPoint local = [rbTopEffect convertPoint:point fromView:self];
+    CGPoint local = [rbTopEffect convertPoint:point fromView:win];
     UIView *inner = [rbTopEffect hitTest:local withEvent:event];
     if (inner && [inner isDescendantOfView:rbContainer]) {
         rbStickyRow = inner;
@@ -1499,6 +1534,28 @@ static UIView *RBLiveCardView(void) {
         return inner;
     }
     return candidate;
+}
+
+%group RBHitTest
+
+%hook SBReachabilityWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *candidate = %orig;
+    UIView *r = RBWindowHit(self, point, event, candidate);
+    // 0.6.19: one line per touch (throttled), so the log shows where a touch
+    // on the band actually went.
+    if (rbContainer) {
+        static CFAbsoluteTime last = 0;
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (now - last > 0.3) {
+            last = now;
+            RDLog(@"window hit (%.0f,%.0f) orig=%@ -> %@ inDeck=%d",
+                  point.x, point.y, NSStringFromClass([candidate class]),
+                  NSStringFromClass([r class]), (int)(r && [r isDescendantOfView:rbContainer]));
+        }
+    }
+    return r;
 }
 
 %end
