@@ -11,6 +11,9 @@ static NSUInteger sRBThemeGen = 0;
 #import <stdlib.h>           // free in rbq_responders
 #import <math.h>             // isfinite in the brightness bar
 
+static float rbq_brightnessGet(void);   // 0.6.28, defined in the brightness section
+static void rbq_brightnessSet(float v);
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Private-API helpers. Ported from the vcamx drawer's vcam_sys_* set, which was
 // verified on device over several rounds (716/718/720/721/723). The whole point
@@ -1021,7 +1024,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
 - (void)refreshStates {
     if (!self.tiles) return;
     if (self.brightnessSlider && !self.brightnessSlider.rbTracking) {
-        self.brightnessSlider.value = [UIScreen mainScreen].brightness;
+        self.brightnessSlider.value = rbq_brightnessGet();
     }
     for (NSUInteger k = 0; k < self.tiles.count && k < self.stateLabels.count; k++) {
         UILabel *lab = self.stateLabels[k];
@@ -1036,6 +1039,61 @@ static NSUInteger const kRBQTilesPerRow = 3;
 }
 
 #pragma mark brightness (0.6.26)
+
+// 0.6.28: [UIScreen mainScreen].brightness = x does nothing inside SpringBoard
+// on iOS 16 (the bar moved, the screen did not). Set it the way SpringBoard's
+// own brightness code does: SBBrightnessController when it answers, and
+// BackBoardServices' BKSDisplayBrightnessSet inside a brightness transaction,
+// both resolved at run time. UIScreen stays only as the last fallback.
+typedef void *(*RBQBKSTxnCreate)(CFAllocatorRef);
+typedef void (*RBQBKSSet)(float, int);
+typedef float (*RBQBKSGet)(void);
+
+static void *rbq_bks(const char *sym) {
+    static void *h;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        h = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+    });
+    return h ? dlsym(h, sym) : NULL;
+}
+
+static float rbq_brightnessGet(void) {
+    RBQBKSGet get = (RBQBKSGet)rbq_bks("BKSDisplayBrightnessGetCurrent");
+    if (get) {
+        float v = get();
+        if (isfinite(v) && v >= 0.0f && v <= 1.0f) return v;
+    }
+    return (float)[UIScreen mainScreen].brightness;
+}
+
+static void rbq_brightnessSet(float v) {
+    v = MAX(0.0f, MIN(1.0f, v));
+    BOOL done = NO;
+    Class sbc = objc_getClass("SBBrightnessController");
+    SEL shared = sel_registerName("sharedBrightnessController");
+    if (sbc && [sbc respondsToSelector:shared]) {
+        id ctl = ((id (*)(id, SEL))objc_msgSend)((id)sbc, shared);
+        SEL set1 = sel_registerName("setBrightnessLevel:");
+        SEL set2 = sel_registerName("_setBrightnessLevel:showHUD:");
+        if ([ctl respondsToSelector:set1]) {
+            ((void (*)(id, SEL, float))objc_msgSend)(ctl, set1, v);
+            done = YES;
+        } else if ([ctl respondsToSelector:set2]) {
+            ((void (*)(id, SEL, float, BOOL))objc_msgSend)(ctl, set2, v, NO);
+            done = YES;
+        }
+    }
+    RBQBKSSet set = (RBQBKSSet)rbq_bks("BKSDisplayBrightnessSet");
+    if (set) {
+        RBQBKSTxnCreate mk = (RBQBKSTxnCreate)rbq_bks("BKSDisplayBrightnessTransactionCreate");
+        void *txn = mk ? mk(kCFAllocatorDefault) : NULL;
+        set(v, 1);
+        if (txn) CFRelease((CFTypeRef)txn);
+        done = YES;
+    }
+    if (!done) [UIScreen mainScreen].brightness = v;
+}
 
 - (UIView *)rbMakeBrightnessRow {
     UIStackView *row = [[UIStackView alloc] initWithFrame:CGRectZero];
@@ -1056,7 +1114,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
         [iv setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     }
     RBQBrightnessBar *slider = [[RBQBrightnessBar alloc] initWithFrame:CGRectZero];
-    slider.value = [UIScreen mainScreen].brightness;
+    slider.value = rbq_brightnessGet();
     [slider.heightAnchor constraintEqualToConstant:30.0].active = YES;
     [slider addTarget:self action:@selector(rbTileDown:) forControlEvents:UIControlEventTouchDown];
     [slider addTarget:self action:@selector(rbBrightnessChanged:) forControlEvents:UIControlEventValueChanged];
@@ -1071,7 +1129,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
 
 - (void)rbBrightnessChanged:(RBQBrightnessBar *)slider {
     RBPrivacyArmInteraction();
-    [UIScreen mainScreen].brightness = slider.value;
+    rbq_brightnessSet((float)slider.value);
 }
 
 #pragma mark touch — arm interaction so Reachability doesn't collapse mid-tap
