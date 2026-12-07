@@ -796,6 +796,9 @@ static UIImage *rbAppIcon(NSString *bundleID) {
         if (!strongSelf) return;
         [strongSelf rbTick];
     }];
+    // 0.6.15: common modes, so the scrubber keeps advancing while the main
+    // runloop is in tracking mode (finger on the panel), like the privacy card.
+    [[NSRunLoop mainRunLoop] addTimer:self.tickTimer forMode:NSRunLoopCommonModes];
 }
 
 - (void)rbStopTick {

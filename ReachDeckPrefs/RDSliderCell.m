@@ -3,8 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <math.h>
 
-#define RD_NOTIFY "com.zlhkf.ReachDeck.settings"
-#define RDPlistPath ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/Library/Preferences"] ? @"/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.plist" : @"/var/jb/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.plist")
+#import "RDShared.h"
 
 typedef NS_ENUM(NSInteger, RDValueStyle) {
     RDValueStylePlain = 0,   // "16"
@@ -111,8 +110,7 @@ typedef NS_ENUM(NSInteger, RDValueStyle) {
     [settings addEntriesFromDictionary:[NSDictionary dictionaryWithContentsOfFile:RDPlistPath]];
     settings[self.preferenceKey] = @(value);
     [settings writeToFile:RDPlistPath atomically:YES];
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         CFSTR(RD_NOTIFY), NULL, NULL, TRUE);
+    RDPostSettingsChanged();
 }
 
 - (CGFloat)normalizedValue:(CGFloat)value {

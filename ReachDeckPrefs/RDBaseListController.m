@@ -1,12 +1,6 @@
 #import "RDBaseListController.h"
 
-#define RD_NOTIFY "com.zlhkf.ReachDeck.settings"
-
-// rootful / rootless / roothide: probe the DIRECTORY, not the file. On a fresh
-// install the plist does not exist yet; probing the file would fall through to
-// /var/jb (not the roothide jbroot, so it does not exist) and every write would
-// be silently lost. Keep the two files byte-for-byte identical in logic.
-#define RDPlistPath ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/Library/Preferences"] ? @"/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.plist" : @"/var/jb/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.plist")
+#import "RDShared.h"
 
 @implementation RDBaseListController
 
@@ -26,10 +20,7 @@
         [settings removeObjectForKey:key];
     }
     [settings writeToFile:RDPlistPath atomically:YES];
-
-    CFNotificationCenterPostNotification(
-        CFNotificationCenterGetDarwinNotifyCenter(),
-        CFSTR(RD_NOTIFY), NULL, NULL, TRUE);
+    RDPostSettingsChanged();
 }
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
@@ -38,9 +29,13 @@
     return value ?: specifier.properties[@"default"];
 }
 
+// 0.6.15: no [super setPreferenceValue:]. With a `defaults` domain on the
+// specifier, super ALSO wrote the same plist through cfprefsd; cfprefsd later
+// flushed its own cached copy over the file and dropped keys only this bundle
+// writes directly (sliders, app list, card order). The file is now the single
+// source of truth, and Root.plist no longer carries `defaults`.
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [[self class] rdSetValue:value forKey:specifier.properties[@"key"]];
-    [super setPreferenceValue:value specifier:specifier];
 }
 
 @end

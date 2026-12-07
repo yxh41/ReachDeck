@@ -21,13 +21,7 @@ static CGFloat const kRDAppIconSide = 32.0;
 static NSString *const kRDAppsKey = @"cardCustomApps";
 static NSString *const kRDAppRowID = @"RDAppRow";
 
-#define RD_NOTIFY "com.zlhkf.ReachDeck.settings"
-
-// rootful / rootless / roothide: probe the DIRECTORY, not the file. On a fresh
-// install the plist does not exist yet; probing the file would fall through to
-// /var/jb (not the roothide jbroot) and every write would be silently lost.
-// Keep this identical to RDBaseListController.m.
-#define RDPlistPath ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/Library/Preferences"] ? @"/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.plist" : @"/var/jb/var/mobile/Library/Preferences/com.zlhkf.ReachDeck.plist")
+#import "RDShared.h"
 
 #pragma mark - shared settings
 
@@ -47,9 +41,7 @@ static void RDWriteValueForKey(id value, NSString *key) {
         [settings removeObjectForKey:key];
     }
     [settings writeToFile:RDPlistPath atomically:YES];
-
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         CFSTR(RD_NOTIFY), NULL, NULL, TRUE);
+    RDPostSettingsChanged();
 }
 
 #pragma mark - LaunchServices

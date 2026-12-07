@@ -75,7 +75,13 @@ jobs:
             m = re.match(r"iPhoneOS(\d+(?:\.\d+)*)\.sdk\.tar\.xz$", asset["name"])
             return tuple(int(p) for p in m.group(1).split(".")) if m else ()
 
-        asset = sorted((a for a in release["assets"] if version(a)), key=version)[-1]
+        # Makefile TARGET and the prefs -F path both pin iPhoneOS16.5.sdk, so the
+        # fallback must seed exactly that SDK; "the newest one" can never link.
+        wanted = [a for a in release["assets"] if a["name"] == "iPhoneOS16.5.sdk.tar.xz"]
+        if not wanted:
+            sys.exit("iPhoneOS16.5.sdk.tar.xz not in latest theos/sdks release: "
+                     + ", ".join(sorted(a["name"] for a in release["assets"] if version(a))))
+        asset = wanted[0]
         sdk = asset["name"][: -len(".tar.xz")]
         os.makedirs(dest, exist_ok=True)
         shutil.rmtree(os.path.join(dest, sdk), ignore_errors=True)

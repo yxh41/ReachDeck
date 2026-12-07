@@ -142,23 +142,29 @@ void RBPrivacyCancelInteraction(void) {
     if (!self.view) {
         [self buildView];
         [self renderRows]; // reflect sensor data ingested before the UI existed
-        // 0.2.27: start the 1s duration ticker once the UI exists. Repeating
-        // timer retains self; invalidate on style rebuild / dealloc to avoid a
-        // dangling ticker (ARC-safe, unlike the 0.2.17 block attempt).
-        if (!self.durationTimer) {
-            // target/selector (not block) avoids -Warc-retain-cycles; a repeating
-            // timer legitimately retains its target, invalidated in dealloc.
-            self.durationTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
-                                                                  target:self
-                                                                selector:@selector(rbTickDurations:)
-                                                                userInfo:nil
-                                                                 repeats:YES];
-            // Reachability/drag can put SpringBoard's main runloop in tracking
-            // mode. Common modes keeps the label ticking there too.
-            [[NSRunLoop mainRunLoop] addTimer:self.durationTimer forMode:NSRunLoopCommonModes];
-        }
     }
     return self.view;
+}
+
+// 0.6.15: the 1s duration ticker only runs while this card is the front card.
+// It used to start on first build and then tick forever, panel open or not.
+- (void)rbStopDurationTicker {
+    [self.durationTimer invalidate];
+    self.durationTimer = nil;
+}
+
+- (void)rbStartDurationTicker {
+    // 0.2.27: repeating timer retains self; invalidated on unmount / dealloc.
+    // target/selector (not block) avoids -Warc-retain-cycles.
+    if (self.durationTimer) return;
+    self.durationTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                          target:self
+                                                        selector:@selector(rbTickDurations:)
+                                                        userInfo:nil
+                                                         repeats:YES];
+    // Reachability/drag can put SpringBoard's main runloop in tracking
+    // mode. Common modes keeps the label ticking there too.
+    [[NSRunLoop mainRunLoop] addTimer:self.durationTimer forMode:NSRunLoopCommonModes];
 }
 - (NSInteger)rbPriority { return _rbPriority; }
 - (NSString *)rbIdentifier { return _rbIdentifier; }
@@ -171,11 +177,14 @@ void RBPrivacyCancelInteraction(void) {
     // real source of truth; refresh just re-renders whatever we last ingested so the
     // view is correct even if the notification arrived while hidden.
     [self renderRows];
+    // Safe before the view exists: the tick is a no-op until rowsStack does.
+    [self rbStartDurationTicker];
 }
 
 // 0.2.34: expansion is session-only. Reset when the reachability container tears
 // down so the next presentation starts at the compact 3-row height again.
 - (void)rbWillUnmount {
+    [self rbStopDurationTicker];
     if (!self.expanded) return;
     self.expanded = NO;
     [self rbApplyVisibleRows];

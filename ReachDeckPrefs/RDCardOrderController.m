@@ -1,5 +1,6 @@
 #import "RDCardOrderController.h"
 #import "RDBaseListController.h"
+#import "RDShared.h"
 
 // Written by rdSetValue:forKey:, which also posts the Darwin notification the
 // SpringBoard side listens to, so a reorder is visible on the next (re)mount.
@@ -13,8 +14,14 @@ static NSString *const kRDCardIDs[] = {
 static NSString *const kRDCardNames[] = {
     @"常用 App", @"快捷开关", @"隐私", @"正在播放", @"剪贴板历史"
 };
+// Same symbols and colours as the root page's switches, so a card is
+// recognisable at a glance on both screens.
 static NSString *const kRDCardIcons[] = {
-    @"app.fill", @"slider.horizontal.3", @"eye.fill", @"music.note", @"doc.on.clipboard.fill"
+    @"square.grid.2x2.fill", @"switch.2", @"eye.fill", @"music.note", @"doc.on.clipboard.fill"
+};
+// Prefs key of each card's on/off switch, same order as kRDCardIDs.
+static NSString *const kRDCardKeys[] = {
+    @"cardDockApps", @"cardQuick", @"cardPrivacy", @"cardNowPlaying", @"cardClipboard"
 };
 static NSUInteger const kRDCardCount = 5;
 
@@ -58,6 +65,9 @@ static NSUInteger const kRDCardCount = 5;
     tv.dataSource = self;
     tv.delegate = self;
     [tv registerClass:[UITableViewCell class] forCellReuseIdentifier:@"rdOrderCell"];
+    // 0.6.15: native drag handles instead of the old ↑ / ↓ buttons.
+    tv.editing = YES;
+    tv.allowsSelectionDuringEditing = NO;
     [self.view addSubview:tv];
     self.tableView = tv;
     [NSLayoutConstraint activateConstraints:@[
@@ -83,9 +93,10 @@ static NSUInteger const kRDCardCount = 5;
 - (UIImage *)rdIconForID:(NSString *)ident {
     NSUInteger i = [self rdIndexForID:ident];
     if (i == NSNotFound) return nil;
-    UIImage *img = [UIImage systemImageNamed:kRDCardIcons[i]];
-    if (!img) img = [UIImage systemImageNamed:@"square.grid.2x2"];
-    return img;
+    NSArray<UIColor *> *colors = @[[UIColor systemBlueColor], [UIColor systemOrangeColor],
+                                   [UIColor systemGreenColor], [UIColor systemPinkColor],
+                                   [UIColor systemTealColor]];
+    return RDIconTile(kRDCardIcons[i], colors[i]);
 }
 
 - (void)rdSaveOrder {
@@ -104,16 +115,6 @@ static NSUInteger const kRDCardCount = 5;
     [self.tableView reloadData];
 }
 
-- (void)rdMoveAtIndex:(NSUInteger)index direction:(NSInteger)delta {
-    NSInteger target = (NSInteger)index + delta;
-    if (target < 0 || target >= (NSInteger)self.order.count) return;
-    NSString *moved = self.order[index];
-    [self.order removeObjectAtIndex:index];
-    [self.order insertObject:moved atIndex:(NSUInteger)target];
-    [self rdSaveOrder];
-    [self.tableView reloadData];
-}
-
 #pragma mark - table
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -121,66 +122,55 @@ static NSUInteger const kRDCardCount = 5;
     return (NSInteger)self.order.count;
 }
 
+- (BOOL)rdCardIsOn:(NSString *)ident {
+    NSUInteger i = [self rdIndexForID:ident];
+    if (i == NSNotFound) return YES;
+    id v = [RDBaseListController rdSettings][kRDCardKeys[i]];
+    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : YES;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"rdOrderCell" forIndexPath:indexPath];
-    // Cells are reused across rows; strip the previous row's subviews first.
-    for (UIView *v in [cell.contentView.subviews copy]) [v removeFromSuperview];
-
     NSString *ident = self.order[(NSUInteger)indexPath.row];
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[self rdIconForID:ident]];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.tintColor = cell.tintColor;
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    [cell.contentView addSubview:icon];
+    BOOL on = [self rdCardIsOn:ident];
 
-    UILabel *name = [[UILabel alloc] init];
-    name.translatesAutoresizingMaskIntoConstraints = NO;
-    name.text = [NSString stringWithFormat:@"%lu. %@",
-                 (unsigned long)(indexPath.row + 1), [self rdNameForID:ident]];
-    [cell.contentView addSubview:name];
-
-    UIButton *up = [UIButton buttonWithType:UIButtonTypeSystem];
-    up.translatesAutoresizingMaskIntoConstraints = NO;
-    [up setTitle:@"↑" forState:UIControlStateNormal];
-    up.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
-    up.tag = (NSInteger)indexPath.row;
-    [up addTarget:self action:@selector(rdMoveUp:) forControlEvents:UIControlEventTouchUpInside];
-    [cell.contentView addSubview:up];
-
-    UIButton *down = [UIButton buttonWithType:UIButtonTypeSystem];
-    down.translatesAutoresizingMaskIntoConstraints = NO;
-    [down setTitle:@"↓" forState:UIControlStateNormal];
-    down.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
-    down.tag = (NSInteger)indexPath.row;
-    [down addTarget:self action:@selector(rdMoveDown:) forControlEvents:UIControlEventTouchUpInside];
-    [cell.contentView addSubview:down];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [icon.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-        [icon.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
-        [icon.widthAnchor constraintEqualToConstant:24],
-        [icon.heightAnchor constraintEqualToConstant:24],
-        [name.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:12],
-        [name.trailingAnchor constraintLessThanOrEqualToAnchor:up.leadingAnchor constant:-8],
-        [name.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
-        [down.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-12],
-        [down.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
-        [down.widthAnchor constraintEqualToConstant:36],
-        [down.heightAnchor constraintEqualToConstant:36],
-        [up.trailingAnchor constraintEqualToAnchor:down.leadingAnchor constant:0],
-        [up.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
-        [up.widthAnchor constraintEqualToConstant:36],
-        [up.heightAnchor constraintEqualToConstant:36],
-    ]];
+    UIListContentConfiguration *content = [UIListContentConfiguration valueCellConfiguration];
+    content.image = [self rdIconForID:ident];
+    content.text = [self rdNameForID:ident];
+    content.secondaryText = on ? nil : @"已关闭";
+    content.textProperties.color = on ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    cell.contentConfiguration = content;
+    cell.showsReorderControl = YES;
     return cell;
 }
 
-- (void)rdMoveUp:(UIButton *)sender { [self rdMoveAtIndex:(NSUInteger)sender.tag direction:-1]; }
-- (void)rdMoveDown:(UIButton *)sender { [self rdMoveAtIndex:(NSUInteger)sender.tag direction:1]; }
+- (BOOL)tableView:(UITableView *)tableView canMoveRowAtIndexPath:(NSIndexPath *)indexPath {
+    (void)tableView; (void)indexPath;
+    return YES;
+}
+
+- (void)tableView:(UITableView *)tableView moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
+    (void)tableView;
+    if (from.row == to.row) return;
+    NSString *moved = self.order[(NSUInteger)from.row];
+    [self.order removeObjectAtIndex:(NSUInteger)from.row];
+    [self.order insertObject:moved atIndex:(NSUInteger)to.row];
+    [self rdSaveOrder];
+}
+
+- (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath {
+    (void)tableView; (void)indexPath;
+    return UITableViewCellEditingStyleNone;
+}
+
+- (BOOL)tableView:(UITableView *)tableView shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)indexPath {
+    (void)tableView; (void)indexPath;
+    return NO;
+}
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView; (void)section;
-    return @"排在最上面的卡片最先显示。改动立即生效；“恢复默认”按内置顺序排列。";
+    return @"按住右侧把手拖动排序，最上面的卡片最先显示。关闭的卡片保留位置，重新打开后回到原处。";
 }
 
 @end

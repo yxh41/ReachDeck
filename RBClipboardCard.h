@@ -11,4 +11,9 @@
 /// Shared appearance settings; same semantics as RBPrivacyCard.
 - (void)setStyleOpacity:(CGFloat)opacity corner:(CGFloat)corner border:(CGFloat)border compact:(BOOL)compact;
 
+/// 0.6.15: start / stop the background pasteboard poll. The tweak turns it off
+/// whenever the card is disabled or ReachDeck itself is switched off; history
+/// already captured is kept in memory so turning it back on loses nothing.
+- (void)rbSetCaptureEnabled:(BOOL)enabled;
+
 @end

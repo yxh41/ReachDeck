@@ -149,6 +149,10 @@ static void RBRebuildCards(void) {
         if (!clipboardCard) clipboardCard = [[RBClipboardCard alloc] init];
         [cards addObject:clipboardCard];
     }
+    // 0.6.15: the card object outlives its switch (statics keep state across
+    // toggles), so its 2s pasteboard poll used to keep running after the card
+    // or the whole tweak was turned off. Stop it whenever it cannot be shown.
+    if (clipboardCard) [clipboardCard rbSetCaptureEnabled:(rbEnabled && rbCardClipboard)];
     for (id<RBCard> card in cards) {
         if ([card respondsToSelector:@selector(setStyleOpacity:corner:border:compact:)]) {
             [card setStyleOpacity:rbStyleOpacity corner:rbStyleCorner
@@ -247,6 +251,21 @@ static void RBReadPrefs(void) {
 
 static UIView *rbTopEffect = nil;
 static id rbLiveController = nil;
+
+// 0.6.15: one teardown for "the deck is gone" (disappear, disabled live, every
+// card switched off live). Before, the live-disable path returned early from
+// addRBContainer and left the old deck mounted until the panel closed.
+static void RBUnmountDeck(void) {
+    rbStickyRow = nil;
+    rbPeekTap = nil;
+    rbPeekLabel = nil;
+    rbPeekDots = nil;
+    rbStackView = nil;
+    rbStackTopConstraint = nil;
+    rbStackCenterYConstraint = nil;
+    rbSortedCards = nil;
+    if (rbContainer) { [rbContainer removeFromSuperview]; rbContainer = nil; }
+}
 
 static void RBReloadSettings(void) {
     RBReadPrefs();
@@ -442,26 +461,22 @@ static void RBReloadSettings(void) {
     // deck can restore "the card I was on" across presentations.
     rbPrivacyPopping = NO;
     rbPrivacyPopSuspended = NO;
-    rbSortedCards = nil;
-    rbPeekTap = nil;
-    rbPeekLabel = nil;
-    rbPeekDots = nil;
-    rbStackView = nil;
-    rbStackTopConstraint = nil;
     rbLiveController = nil;
     rbTopEffect = nil;
-    // 0.2.9: sticky row is a retained pointer into the container. Clear it on
-    // teardown too, otherwise collapsing the sheet can leave a dangling pointer
-    // that the next hitTest message-sends (SpringBoard crash / Safe Mode).
-    rbStickyRow = nil;
-    if (rbContainer) { [rbContainer removeFromSuperview]; rbContainer = nil; }
+    // 0.2.9: sticky row is a retained pointer into the container; cleared in
+    // RBUnmountDeck together with every other pointer into the deck.
+    RBUnmountDeck();
 }
 
 %new
 - (void)addRBContainer {
-    if (!rbEnabled) {  return; }
     if (!rbCards) RBRebuildCards();
-    if (rbCards.count == 0) {  return; }
+    if (!rbEnabled || rbCards.count == 0) {
+        // Switched off (or every card off) while the panel is up: take the
+        // deck down now instead of leaving the previous one mounted.
+        RBUnmountDeck();
+        return;
+    }
 
     UIView *bg = self.view;
     if (![bg isKindOfClass:[UIView class]]) {  return; }
@@ -716,7 +731,12 @@ static void RBReloadSettings(void) {
 
     for (NSUInteger i = 0; i < sorted.count; i++) {
         id<RBCard> card = sorted[i];
-        if ([card respondsToSelector:@selector(rbRefresh)]) [card rbRefresh];
+        // 0.6.15: only the front card refreshes at mount. Hidden cards used to
+        // run their full refresh too (MediaRemote queries, quick-control state
+        // reads, dock walk) on every presentation; rbShowCardAtIndex: refreshes
+        // a card the moment it comes to the front, so nothing is lost.
+        BOOL front = !showPeek || i == rbCurrentCardIndex;
+        if (front && [card respondsToSelector:@selector(rbRefresh)]) [card rbRefresh];
         UIView *v = card.rbView;
         if (!v) continue;
         // 0.6.2: a remount (viewDidAppear fires twice on the reachability
@@ -902,6 +922,12 @@ static void RBReloadSettings(void) {
 %new
 - (void)rbShowCardAtIndex:(NSUInteger)index {
     if (index >= rbSortedCards.count) return;
+    // 0.6.15 FIX: this is THE place a switch happens, so it owns the index.
+    // Before, only the grabber tap wrote rbCurrentCardIndex; a privacy auto-pop
+    // left it stale, which (a) re-fired the takeover fade on every sensor
+    // callback, (b) put the dots / quick-controls offset on the wrong card and
+    // (c) made hitTest arm against the wrong card so taps collapsed the panel.
+    rbCurrentCardIndex = index;
 
     // 0.6.2 FIX: make a switch DETERMINISTIC. Rapid taps used to stack several
     // 0.24s animations -- the caller animated UIStackView's hidden change while
@@ -1027,17 +1053,20 @@ static void RBReloadSettings(void) {
 
 %group RBReachability
 
+// 0.6.15: every forcing hook below defers to the system when ReachDeck is
+// switched off. Before, "启用 ReachDeck = 关" still pinned reachabilityEnabled
+// to YES, so the system Accessibility switch could not turn Reachability off.
 %hook SBReachabilitySettings
-- (double)yOffsetFactor { return 0.4; }
-- (BOOL)allowOnAllDevices { return YES; }
-- (void)setYOffsetFactor:(double)v { %orig(0.4); }
-- (void)setAllowOnAllDevices:(BOOL)v { %orig(YES); }
+- (double)yOffsetFactor { return rbEnabled ? 0.4 : %orig; }
+- (BOOL)allowOnAllDevices { return rbEnabled ? YES : %orig; }
+- (void)setYOffsetFactor:(double)v { %orig(rbEnabled ? 0.4 : v); }
+- (void)setAllowOnAllDevices:(BOOL)v { %orig(rbEnabled ? YES : v); }
 %end
 
 %hook SBReachabilityManager
-+ (BOOL)reachabilitySupported { return YES; }
-- (BOOL)reachabilityEnabled { return YES; }
-- (void)setReachabilityEnabled:(BOOL)v { %orig(YES); }
++ (BOOL)reachabilitySupported { return rbEnabled ? YES : %orig; }
+- (BOOL)reachabilityEnabled { return rbEnabled ? YES : %orig; }
+- (void)setReachabilityEnabled:(BOOL)v { %orig(rbEnabled ? YES : v); }
 // 0.2.31 FIX: field log 0.2.30 proved the SYSTEM dismiss gesture calls this
 // ~236ms after longpress Began, while the finger is still held on a card row
 // and before our menu ever appears. That collapses Reachability under a normal
@@ -1045,7 +1074,7 @@ static void RBReloadSettings(void) {
 // the menu can be shown/used. Our OWN launch path clears the flag before it
 // calls deactivateReachability, so "open app" still collapses normally.
 - (void)deactivateReachability {
-    if (RBPrivacyInteractionActive()) {
+    if (rbEnabled && RBPrivacyInteractionActive()) {
         return;
     }
 
@@ -1054,20 +1083,20 @@ static void RBReloadSettings(void) {
 %end
 
 %hook SBApplication
-- (BOOL)isReachabilitySupported { return YES; }
-- (void)setReachabilitySupported:(BOOL)v { %orig(YES); }
+- (BOOL)isReachabilitySupported { return rbEnabled ? YES : %orig; }
+- (void)setReachabilitySupported:(BOOL)v { %orig(rbEnabled ? YES : v); }
 %end
 
 %hook SBAppSwitcherController
-- (BOOL)_shouldRespondToReachability { return YES; }
+- (BOOL)_shouldRespondToReachability { return rbEnabled ? YES : %orig; }
 %end
 
 %hook SBIconController
-- (BOOL)_shouldRespondToReachability { return YES; }
+- (BOOL)_shouldRespondToReachability { return rbEnabled ? YES : %orig; }
 %end
 
 %hook SpringBoard
-- (void)_setReachabilitySupported:(BOOL)v { %orig(YES); }
+- (void)_setReachabilitySupported:(BOOL)v { %orig(rbEnabled ? YES : v); }
 %end
 
 %end
