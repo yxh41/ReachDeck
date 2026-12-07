@@ -299,27 +299,17 @@ static UIView *rbTopEffect = nil;
 static id rbLiveController = nil;
 
 // ============================================================================
-// 0.6.16: glass backdrop for the rear band (cards get theirs from RBTheme).
-static NSInteger const kRBGlassTag = 0x52444757; // 'RDGW': blur backdrop, never hit-tested
 
-static UIView *RBMakeGlass(void) {
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:
-        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
-    glass.tag = kRBGlassTag;
-    glass.userInteractionEnabled = NO;
-    glass.translatesAutoresizingMaskIntoConstraints = NO;
-    return glass;
-}
-
-static void RBPinGlass(UIView *glass, UIView *host) {
-    [host insertSubview:glass atIndex:0];
-    [NSLayoutConstraint activateConstraints:@[
-        [glass.topAnchor constraintEqualToAnchor:host.topAnchor],
-        [glass.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
-        [glass.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
-        [glass.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
-    ]];
-}
+// 0.6.20: swipe tracking state (driven by SBReachabilityWindow -sendEvent:).
+static UITouch *rbTrackTouch = nil;
+static CGPoint rbTrackStart;
+static CGPoint rbTrackLastPt;
+static CFAbsoluteTime rbTrackLastT = 0;
+static CGFloat rbTrackVx = 0;
+static BOOL rbTrackEngaged = NO;
+static BOOL rbTrackVetoed = NO;
+static BOOL rbDeckTouchDown = NO;      // a finger is on the deck right now
+static BOOL rbSwallowControlActions = NO;
 
 // 0.6.15: one teardown for "the deck is gone" (disappear, disabled live, every
 // card switched off live). Before, the live-disable path returned early from
@@ -333,6 +323,10 @@ static void RBUnmountDeck(void) {
                   componentsJoinedByString:@"\n"]);
     }
     rbStickyRow = nil;
+    rbTrackTouch = nil;
+    rbTrackEngaged = NO;
+    rbDeckTouchDown = NO;
+    rbSwallowControlActions = NO;
     rbPeekTap = nil;
     rbPeekLabel = nil;
     rbPeekDots = nil;
@@ -405,6 +399,7 @@ static void RBReloadSettings(void) {
 @property (nonatomic, weak) SBReachabilityBackgroundViewController *controller;
 @property (nonatomic, assign) NSUInteger startIndex;
 - (void)handlePan:(UIPanGestureRecognizer *)pan;
+- (void)rbSwipePhase:(NSInteger)phase tx:(CGFloat)tx vx:(CGFloat)vx host:(UIView *)host;
 @end
 static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 
@@ -466,6 +461,10 @@ static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 // never matched the front card's border width. The outline is now an open
 // path (left side, top arc, right side) at the front card's width, so the
 // band reads as the top of a real card tucked behind.
+// 0.6.20: field report -- with glass on, the outline and the blur did not
+// line up: the blur used CALayer's continuous corner, the outline circular
+// arcs, inset by half a line. Fill and outline now come from ONE rounded-rect
+// function, so they share the exact same curve.
 @interface RBReachDeckRearView : UIView
 @property (nonatomic, assign) CGFloat outlineRadius;
 @property (nonatomic, assign) CGFloat outlineWidth;
@@ -473,39 +472,88 @@ static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 /// How far the side lines run past the band's bottom so they meet the front
 /// card's curved border instead of stopping in mid-air above it.
 @property (nonatomic, assign) CGFloat outlineExtend;
+@property (nonatomic, assign) BOOL useGlass;
+@property (nonatomic, strong) UIColor *tintFill;
 @end
 @implementation RBReachDeckRearView {
+    UIView *_fill;
+    UIView *_tint;
+    CAShapeLayer *_fillMask;
     CAShapeLayer *_outline;
+    CALayer *_outlineMask;
+}
+// Top-rounded rect with plain circular arcs. No implicit clamping: the caller
+// passes the same radius family for fill and outline, so both curves agree.
+static UIBezierPath *RBRearPath(CGRect r, CGFloat radius) {
+    CGFloat x0 = CGRectGetMinX(r), y0 = CGRectGetMinY(r);
+    CGFloat x1 = CGRectGetMaxX(r), y1 = CGRectGetMaxY(r);
+    radius = MAX(0.0, MIN(radius, CGRectGetWidth(r) * 0.5));
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(x0, y1)];
+    [p addLineToPoint:CGPointMake(x0, y0 + radius)];
+    [p addArcWithCenter:CGPointMake(x0 + radius, y0 + radius) radius:radius
+             startAngle:M_PI endAngle:M_PI * 1.5 clockwise:YES];
+    [p addLineToPoint:CGPointMake(x1 - radius, y0)];
+    [p addArcWithCenter:CGPointMake(x1 - radius, y0 + radius) radius:radius
+             startAngle:M_PI * 1.5 endAngle:0 clockwise:YES];
+    [p addLineToPoint:CGPointMake(x1, y1)];
+    [p closePath];
+    return p;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    CGRect b = self.bounds;
+    CGFloat w = CGRectGetWidth(b), h = CGRectGetHeight(b);
+    if (w < 1.0 || h < 1.0) return;
+    self.backgroundColor = [UIColor clearColor];
+
+    if (!_fill) {
+        if (self.useGlass) {
+            _fill = [[UIVisualEffectView alloc] initWithEffect:
+                [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+        } else {
+            _fill = [[UIView alloc] initWithFrame:CGRectZero];
+        }
+        _fill.userInteractionEnabled = NO;
+        _tint = [[UIView alloc] initWithFrame:CGRectZero];
+        _tint.userInteractionEnabled = NO;
+        [self insertSubview:_fill atIndex:0];
+        [self insertSubview:_tint aboveSubview:_fill];
+        _fillMask = [CAShapeLayer layer];
+        _fill.layer.mask = _fillMask;
+    }
+    _fill.frame = b;
+    _tint.frame = b;
+    _tint.backgroundColor = self.tintFill ?: [UIColor colorWithWhite:0 alpha:0.6];
+    _fillMask.frame = b;
+    _fillMask.path = RBRearPath(b, self.outlineRadius).CGPath;
+    // The tint shares the exact shape (a second mask layer: one layer can't
+    // mask two views).
+    CAShapeLayer *tm = [CAShapeLayer layer];
+    tm.frame = b;
+    tm.path = _fillMask.path;
+    _tint.layer.mask = tm;
+
     if (self.outlineWidth <= 0.01) { [_outline removeFromSuperlayer]; _outline = nil; return; }
     if (!_outline) {
         _outline = [CAShapeLayer layer];
         _outline.fillColor = [UIColor clearColor].CGColor;
-        _outline.lineCap = kCALineCapButt;
+        _outlineMask = [CALayer layer];
+        _outlineMask.backgroundColor = [UIColor blackColor].CGColor;
+        _outline.mask = _outlineMask;
         [self.layer addSublayer:_outline];
     }
-    CGRect b = self.bounds;
     CGFloat lw = self.outlineWidth;
-    CGFloat inset = lw * 0.5;
-    CGFloat w = CGRectGetWidth(b), h = CGRectGetHeight(b);
-    // Same clamp Core Animation applies to the fill's cornerRadius.
-    CGFloat rad = MAX(0.0, MIN(self.outlineRadius, MIN(w, h) * 0.5) - inset);
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    CGFloat yEnd = h + MAX(self.outlineExtend, 0.0);
-    [path moveToPoint:CGPointMake(inset, yEnd)];
-    [path addLineToPoint:CGPointMake(inset, inset + rad)];
-    [path addArcWithCenter:CGPointMake(inset + rad, inset + rad) radius:rad
-                startAngle:M_PI endAngle:M_PI * 1.5 clockwise:YES];
-    [path addLineToPoint:CGPointMake(w - inset - rad, inset)];
-    [path addArcWithCenter:CGPointMake(w - inset - rad, inset + rad) radius:rad
-                startAngle:M_PI * 1.5 endAngle:0 clockwise:YES];
-    [path addLineToPoint:CGPointMake(w - inset, yEnd)];
-    _outline.frame = b;
+    CGFloat ins = lw * 0.5;
+    CGFloat H = h + MAX(self.outlineExtend, 0.0);
+    // Same function, same radius, centred on the fill's edge: the stroke's
+    // middle runs exactly along the blur's boundary.
+    _outline.frame = CGRectMake(0, 0, w, H + lw);
     _outline.lineWidth = lw;
     _outline.strokeColor = (self.outlineColor ?: [UIColor whiteColor]).CGColor;
-    _outline.path = path.CGPath;
+    _outline.path = RBRearPath(CGRectMake(ins, ins, w - lw, H), self.outlineRadius - ins).CGPath;
+    // Hide only the closing bottom edge: the band is the top of a card.
+    _outlineMask.frame = CGRectMake(-lw, -lw, w + lw * 2.0, H + lw * 0.5 - lw);
 }
 @end
 
@@ -639,13 +687,25 @@ static UIView *RBLiveCardView(void) {
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)pan {
-    UIView *live = RBLiveCardView();
     UIView *host = pan.view;
+    if (!host) return;
+    [self rbSwipePhase:pan.state
+                    tx:[pan translationInView:host].x
+                    vx:[pan velocityInView:host].x
+                  host:host];
+}
+
+// 0.6.20: phases use UIGestureRecognizerState values, but the driver is now
+// the window's own touch stream (see SBReachabilityWindow -sendEvent:), not a
+// recogniser: the 0.6.19 log showed the pan receiving the touch and never
+// beginning, because recognisers are gathered per window and the deck lives
+// outside the window that owns the touch.
+- (void)rbSwipePhase:(NSInteger)phase tx:(CGFloat)tx vx:(CGFloat)vx host:(UIView *)host {
+    UIView *live = RBLiveCardView();
     if (!live || !host) return;
     CGFloat width = MAX(CGRectGetWidth(host.bounds), 1.0);
-    CGFloat tx = [pan translationInView:host].x;
 
-    switch (pan.state) {
+    switch (phase) {
         case UIGestureRecognizerStateBegan:
             RDLog(@"swipe began idx=%lu", (unsigned long)rbCurrentCardIndex);
             RBPrivacyArmInteraction();
@@ -663,14 +723,13 @@ static UIView *RBLiveCardView(void) {
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled:
         case UIGestureRecognizerStateFailed: {
-            CGFloat vx = [pan velocityInView:host].x;
             BOOL fling = fabs(vx) > 600.0 && ((vx < 0) == (tx < 0));
-            BOOL commit = pan.state == UIGestureRecognizerStateEnded &&
+            BOOL commit = phase == UIGestureRecognizerStateEnded &&
                           rbCurrentCardIndex == self.startIndex &&
                           (fabs(tx) > 70.0 || fling);
             NSUInteger count = rbSortedCards.count;
             RDLog(@"swipe end state=%ld tx=%.0f vx=%.0f commit=%d",
-                  (long)pan.state, tx, vx, commit);
+                  (long)phase, tx, vx, commit);
             if (commit && count >= 2) {
                 NSInteger dir = (tx < 0) ? 1 : -1; // left = next
                 NSUInteger next = (dir > 0) ? (self.startIndex + 1) % count
@@ -846,36 +905,22 @@ static UIView *RBLiveCardView(void) {
         // SAME alpha as the card on purpose: depth comes from the inset + the
         // offset + the light line, so the stack survives any opacity setting
         // (a "dimmer behind" vanishes exactly when the card gets more lucent).
-        rear.backgroundColor = [UIColor colorWithWhite:0.0 alpha:rbStyleOpacity];
-        // Top corners only: inside a 14pt window this draws the card's real top
-        // arc (flush at the bottom, narrowing towards the top), not a pill.
-        rear.layer.cornerRadius = MIN(rbStyleCorner + 2.0, 24.0);
-        rear.layer.cornerCurve = kCACornerCurveContinuous;
-        rear.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-        // Follow the user's border setting: a hairline here would be the only
-        // outline in a borderless deck and read as a stray line.
         RBReachDeckRearView *rv = (RBReachDeckRearView *)rear;
+        rv.useGlass = rbStyleGlass;
+        // Same material as the cards, a shade darker so it sits behind.
+        rv.tintFill = rbStyleGlass
+            ? [[UIColor blackColor] colorWithAlphaComponent:MIN(rbStyleOpacity * 0.5 + 0.12, 1.0)]
+            : [UIColor colorWithWhite:0.0 alpha:rbStyleOpacity];
         rv.outlineRadius = MIN(rbStyleCorner + 2.0, 24.0);
+        // Follow the user's border setting, at the front card's own colour.
         rv.outlineWidth = (rbStyleBorder > 0.01) ? MIN(rbStyleBorder, 1.0) : 0.0;
-        rv.outlineColor = [[UIColor whiteColor] colorWithAlphaComponent:(rbStyleGlass ? 0.16 : 0.40)];
+        rv.outlineColor = [[UIColor whiteColor] colorWithAlphaComponent:(rbStyleGlass ? 0.20 : 0.40)];
         {
             // The side lines start 8pt inside the front card's edge; there the
             // front card's corner (radius R) has dropped R - sqrt(R^2-(R-8)^2).
             CGFloat R = rbStyleCorner;
             CGFloat drop = (R > 8.0) ? (R - sqrt(R * R - (R - 8.0) * (R - 8.0))) : 0.0;
             rv.outlineExtend = MAX(drop - 0.5, 0.0);
-        }
-        if (rbStyleGlass) {
-            // Same material as the cards, a shade darker so it sits behind.
-            rear.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:MIN(rbStyleOpacity * 0.55 + 0.12, 1.0)];
-            UIView *glass = RBMakeGlass();
-            // Clip the blur itself (not the band) so the outline may run past
-            // the band's bottom edge down to the front card's border.
-            glass.layer.cornerRadius = MIN(rbStyleCorner + 2.0, 24.0);
-            glass.layer.cornerCurve = kCACornerCurveContinuous;
-            glass.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-            glass.layer.masksToBounds = YES;
-            RBPinGlass(glass, rear);
         }
         [container addSubview:rear];
     }
@@ -1086,11 +1131,7 @@ static UIView *RBLiveCardView(void) {
     if (showPeek) {
         if (!rbSwipeHandler) rbSwipeHandler = [[RBReachDeckSwipeHandler alloc] init];
         rbSwipeHandler.controller = self;
-        UIPanGestureRecognizer *pan =
-            [[UIPanGestureRecognizer alloc] initWithTarget:rbSwipeHandler action:@selector(handlePan:)];
-        pan.delegate = rbSwipeHandler;
-        pan.maximumNumberOfTouches = 1;
-        [container addGestureRecognizer:pan];
+        // 0.6.20: no recogniser any more -- the window's sendEvent: drives it.
     }
 
     // 0.6.7: apply the per-card vertical offset before measuring, so the
@@ -1439,7 +1480,11 @@ static UIView *RBLiveCardView(void) {
 // none of them may start, so a horizontal swipe on the card can never turn
 // into the system "slide away" dismiss. Off the card nothing changes.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
-    if (rbEnabled && rbContainer && RBPrivacyInteractionActive()) {
+    // 0.6.20: only while a finger is actually on the deck (0.6.19 used the
+    // 0.5s arm and the log showed it also blocking a real dismiss swipe and
+    // the screen-edge pan after the finger had left), and never edge pans.
+    if (rbEnabled && rbContainer && rbDeckTouchDown &&
+        ![NSStringFromClass([g class]) containsString:@"ScreenEdge"]) {
         RDLog(@"blocked system gesture %@", NSStringFromClass([g class]));
         return NO;
     }
@@ -1536,9 +1581,112 @@ static UIView *RBWindowHit(UIWindow *win, CGPoint point, UIEvent *event, UIView 
     return candidate;
 }
 
+// ---------------------------------------------------------------------------
+// 0.6.20: swipe driven straight from the touch stream.
+
+static BOOL RBSwipeEligibleView(UIView *tv) {
+    if (rbSortedCards.count < 2 || !rbSwipeHandler) return NO;
+    UIView *live = RBLiveCardView();
+    if (!live || !tv || !(tv == live || [tv isDescendantOfView:live])) return NO;
+    for (UIView *v = tv; v && v != live.superview; v = v.superview) {
+        // The now-playing scrubber tracks horizontal drags itself, and an open
+        // row menu owns its touches: never steal either.
+        if (v.tag == 0x52444237 || v.tag == 0x52444232) return NO;
+        if ([v isKindOfClass:[UISlider class]]) return NO;
+    }
+    return YES;
+}
+
+static void RBTrackReset(void) {
+    rbTrackTouch = nil;
+    rbTrackEngaged = NO;
+    rbTrackVetoed = NO;
+    rbTrackVx = 0;
+}
+
+static void RBTrackTouches(UIEvent *event) {
+    if (event.type != UIEventTypeTouches || !rbContainer) return;
+    for (UITouch *t in event.allTouches) {
+        UIView *tv = t.view;
+        BOOL onDeck = tv && [tv isDescendantOfView:rbContainer];
+        switch (t.phase) {
+            case UITouchPhaseBegan:
+                if (onDeck) rbDeckTouchDown = YES;
+                if (!rbTrackTouch && RBSwipeEligibleView(tv)) {
+                    rbTrackTouch = t;
+                    rbTrackEngaged = NO;
+                    rbTrackVetoed = NO;
+                    rbTrackStart = [t locationInView:rbContainer];
+                    rbTrackLastPt = rbTrackStart;
+                    rbTrackLastT = CFAbsoluteTimeGetCurrent();
+                    rbTrackVx = 0;
+                }
+                break;
+            case UITouchPhaseMoved: {
+                if (t != rbTrackTouch || rbTrackVetoed) break;
+                CGPoint p = [t locationInView:rbContainer];
+                CGFloat dx = p.x - rbTrackStart.x, dy = p.y - rbTrackStart.y;
+                CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+                CFAbsoluteTime dt = now - rbTrackLastT;
+                if (dt > 0.001) {
+                    CGFloat inst = (p.x - rbTrackLastPt.x) / dt;
+                    rbTrackVx = rbTrackVx * 0.4 + inst * 0.6; // light smoothing
+                }
+                rbTrackLastPt = p;
+                rbTrackLastT = now;
+                if (!rbTrackEngaged) {
+                    if (fabs(dy) > 12.0 && fabs(dy) >= fabs(dx)) { rbTrackVetoed = YES; break; }
+                    if (fabs(dx) > 12.0 && fabs(dx) > fabs(dy) * 1.3) {
+                        rbTrackEngaged = YES;
+                        rbSwallowControlActions = YES;
+                        // The tile under the finger must not fire on lift.
+                        for (UIView *v = tv; v && v != rbContainer; v = v.superview) {
+                            if ([v isKindOfClass:[UIControl class]] && [(UIControl *)v isTracking]) {
+                                [(UIControl *)v cancelTrackingWithEvent:event];
+                            }
+                        }
+                        [rbSwipeHandler rbSwipePhase:UIGestureRecognizerStateBegan
+                                                  tx:dx vx:rbTrackVx host:rbContainer];
+                    }
+                }
+                if (rbTrackEngaged) {
+                    [rbSwipeHandler rbSwipePhase:UIGestureRecognizerStateChanged
+                                              tx:dx vx:rbTrackVx host:rbContainer];
+                }
+                break;
+            }
+            case UITouchPhaseEnded:
+            case UITouchPhaseCancelled: {
+                if (onDeck || t == rbTrackTouch) rbDeckTouchDown = NO;
+                if (t != rbTrackTouch) break;
+                if (rbTrackEngaged) {
+                    CGPoint p = [t locationInView:rbContainer];
+                    CFAbsoluteTime idle = CFAbsoluteTimeGetCurrent() - rbTrackLastT;
+                    CGFloat vx = (idle > 0.08) ? 0 : rbTrackVx; // finger stopped before lift
+                    NSInteger phase = (t.phase == UITouchPhaseEnded)
+                        ? UIGestureRecognizerStateEnded : UIGestureRecognizerStateCancelled;
+                    [rbSwipeHandler rbSwipePhase:phase tx:(p.x - rbTrackStart.x)
+                                              vx:vx host:rbContainer];
+                    // Keep swallowing until this touch's own TouchUp has gone out.
+                    dispatch_async(dispatch_get_main_queue(), ^{ rbSwallowControlActions = NO; });
+                }
+                RBTrackReset();
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
 %group RBHitTest
 
 %hook SBReachabilityWindow
+
+- (void)sendEvent:(UIEvent *)event {
+    RBTrackTouches(event);
+    %orig;
+}
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *candidate = %orig;
@@ -1558,6 +1706,17 @@ static UIView *RBWindowHit(UIWindow *win, CGPoint point, UIEvent *event, UIView 
     return r;
 }
 
+%end
+
+%hook UIControl
+// 0.6.20: a swipe that started on a tile must not also press it.
+- (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event {
+    if (rbSwallowControlActions && rbContainer && [self isDescendantOfView:rbContainer]) {
+        RDLog(@"swallowed tile action after swipe");
+        return;
+    }
+    %orig;
+}
 %end
 %end
 
