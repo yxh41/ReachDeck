@@ -63,6 +63,9 @@ static BOOL rbHideSystemServices = NO;
 static BOOL rbCardAtBottom = YES;         // 0.2.1: derived from cardAtTop (default off => bottom)
 // 0.2.19 style: defaults reproduce the pre-style look exactly.
 static CGFloat rbStyleOpacity = 0.72;
+// 0.6.16: card material. YES (default) = frosted glass over the wallpaper,
+// NO = the original flat black card. Settings key cardStyle: 0 glass, 1 solid.
+static BOOL rbStyleGlass = YES;
 static CGFloat rbStyleCorner = 16;
 static CGFloat rbStyleBorder = 1;         // 0.2.20: white border width (0..3)
 static BOOL rbStyleCompact = NO;
@@ -82,6 +85,10 @@ static BOOL rbPrivacyPopSuspended = NO;          // user took over during this c
 // PREVIOUS switch cannot write alpha/transform back onto the current card when
 // it finishes late. This is the core of the rapid-tap overlap/offset fix.
 static NSUInteger rbSwitchGeneration = 0;
+// 0.6.16: direction of the switch about to happen. 0 = the classic fade/scale
+// (grabber tap, privacy pop), +1 = incoming slides in from the right (swiped
+// left, "next"), -1 = from the left. Consumed and zeroed by rbShowCardAtIndex:.
+static NSInteger rbSwitchSlide = 0;
 // 0.3.3 card stack, "grabber + depth":
 //   rear card   decorative card behind the front one (never interactive); it is
 //               a plain rounded rect on purpose -- a real card view would bring
@@ -242,6 +249,7 @@ static void RBReadPrefs(void) {
     CGFloat bd = d[@"cardBorder"] ? [d[@"cardBorder"] floatValue] : 1;
     rbStyleBorder = bd < 0 ? 0 : (bd > 3 ? 3 : bd);
     rbStyleCompact = d[@"cardCompact"] ? [d[@"cardCompact"] boolValue] : NO;
+    rbStyleGlass = d[@"cardStyle"] ? ([d[@"cardStyle"] integerValue] == 0) : YES;
 }
 
 // Darwin callback. The Reachability view only exists while the window is up, so
@@ -251,6 +259,102 @@ static void RBReadPrefs(void) {
 
 static UIView *rbTopEffect = nil;
 static id rbLiveController = nil;
+
+// ============================================================================
+// 0.6.16: card material. Applied by the container at mount, on top of what
+// each card builds, so the five card files keep a single drawing path and the
+// flat style stays byte-for-byte what it was.
+static NSInteger const kRBGlassTag = 0x52444757; // 'RDGW': blur backdrop, never hit-tested
+
+static UIColor *RBCardAccent(NSString *ident) {
+    if ([ident isEqualToString:@"dockapps"])      return [UIColor systemBlueColor];
+    if ([ident isEqualToString:@"quickcontrols"]) return [UIColor systemOrangeColor];
+    if ([ident isEqualToString:@"privacy"])       return [UIColor systemGreenColor];
+    if ([ident isEqualToString:@"nowplaying"])    return [UIColor systemPinkColor];
+    if ([ident isEqualToString:@"clipboard"])     return [UIColor systemTealColor];
+    return [UIColor whiteColor];
+}
+
+static UILabel *RBFindLabel(UIView *root, NSString *text, NSUInteger depth) {
+    if (!root || depth > 4 || !text.length) return nil;
+    for (UIView *sub in root.subviews) {
+        if ([sub isKindOfClass:[UILabel class]]) {
+            NSString *t = ((UILabel *)sub).text;
+            // Also match a header that already carries the glyph ("\uFFFC  title").
+            if ([t isEqualToString:text] ||
+                [t hasSuffix:[@"  " stringByAppendingString:text]]) return (UILabel *)sub;
+        }
+        UILabel *deep = RBFindLabel(sub, text, depth + 1);
+        if (deep) return deep;
+    }
+    return nil;
+}
+
+static UIView *RBMakeGlass(void) {
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    glass.tag = kRBGlassTag;
+    glass.userInteractionEnabled = NO;
+    glass.translatesAutoresizingMaskIntoConstraints = NO;
+    return glass;
+}
+
+static void RBPinGlass(UIView *glass, UIView *host) {
+    [host insertSubview:glass atIndex:0];
+    [NSLayoutConstraint activateConstraints:@[
+        [glass.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [glass.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
+        [glass.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [glass.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+    ]];
+}
+
+static void RBDecorateCard(id<RBCard> card, UIView *v) {
+    if (!v) return;
+    UIView *old = [v viewWithTag:kRBGlassTag];
+    NSString *title = [card respondsToSelector:@selector(rbRailTitle)] ? [card rbRailTitle] : nil;
+    if (!rbStyleGlass) {
+        [old removeFromSuperview];
+        // Undo the accent glyph: plain .text falls back to the label's own colour.
+        UILabel *plain = RBFindLabel(v, title, 0);
+        if (plain && ![plain.text isEqualToString:title]) plain.text = title;
+        v.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:rbStyleOpacity];
+        v.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
+        return;
+    }
+    if (!old) RBPinGlass(RBMakeGlass(), v);
+    // The tint layer keeps the opacity slider meaningful: 20% is almost pure
+    // glass, 100% is a dark card with only a hint of the wallpaper.
+    v.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:rbStyleOpacity * 0.55];
+    v.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22].CGColor;
+
+    // Accent glyph in front of the card's own header (built once per view).
+    NSString *glyph = [card respondsToSelector:@selector(rbRailImageName)] ? [card rbRailImageName] : nil;
+    UILabel *header = RBFindLabel(v, title, 0);
+    if (header && glyph.length && header.attributedText.length > 0 &&
+        ![header.attributedText attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL]) {
+        UIFont *font = header.font ?: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:font.pointSize weight:UIImageSymbolWeightBold];
+        UIImage *img = [[UIImage systemImageNamed:glyph withConfiguration:cfg]
+                        imageWithTintColor:RBCardAccent([card rbIdentifier])
+                             renderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (img) {
+            NSTextAttachment *att = [[NSTextAttachment alloc] init];
+            att.image = img;
+            CGFloat h = font.capHeight + 2.0;
+            CGFloat w = img.size.height > 0 ? img.size.width * (h / img.size.height) : h;
+            att.bounds = CGRectMake(0, (font.capHeight - h) / 2.0, w, h);
+            NSMutableAttributedString *str = [[NSMutableAttributedString alloc] init];
+            [str appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
+            [str appendAttributedString:[[NSAttributedString alloc] initWithString:
+                [@"  " stringByAppendingString:title]
+                attributes:@{NSFontAttributeName: font,
+                             NSForegroundColorAttributeName: [[UIColor whiteColor] colorWithAlphaComponent:0.78]}]];
+            header.attributedText = str;
+        }
+    }
+}
 
 // 0.6.15: one teardown for "the deck is gone" (disappear, disabled live, every
 // card switched off live). Before, the live-disable path returned early from
@@ -319,7 +423,18 @@ static void RBReloadSettings(void) {
 - (void)rbUpdateUsableGeometry;
 - (void)rbApplyCardOffset;
 - (void)rbApplyPrivacyPop;
+- (void)rbUserSwitchToIndex:(NSUInteger)index slide:(NSInteger)slide;
 @end
+
+// 0.6.16: owns the deck's horizontal swipe. A plain NSObject (not the hooked
+// controller) so the recogniser's delegate never collides with whatever
+// SpringBoard's own controller might implement.
+@interface RBReachDeckSwipeHandler : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, weak) SBReachabilityBackgroundViewController *controller;
+@property (nonatomic, assign) NSUInteger startIndex;
+- (void)handlePan:(UIPanGestureRecognizer *)pan;
+@end
+static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 
 // SBSensorActivityDataProvider — read-only, exact selectors we call.
 @interface SBSensorActivityDataProvider : NSObject
@@ -394,7 +509,8 @@ static void RBReloadSettings(void) {
     id<RBCard> live = (rbCurrentCardIndex < rbSortedCards.count)
         ? rbSortedCards[rbCurrentCardIndex] : nil;
     UIView *liveView = live ? [live rbView] : nil;
-    if (liveView && (hit == liveView || [hit isDescendantOfView:liveView])) {
+    BOOL onLiveCard = liveView && (hit == liveView || [hit isDescendantOfView:liveView]);
+    if (onLiveCard) {
         RBPrivacyArmCardRegion();
     }
     for (UIView *v = hit; v && v != self; v = v.superview) {
@@ -415,8 +531,118 @@ static void RBReloadSettings(void) {
             (v.tag >= 0x52444241 && v.tag <= 0x5244424B) ||
             (v.tag >= 0x5244424C && v.tag <= 0x52444255)) return hit;
     }
+    // 0.6.16: with two or more cards, an untagged spot on the live card (its
+    // header, padding, an empty row) is still the card: keep the touch so a
+    // swipe can start there. It was already armed above, so the system did
+    // not dismiss on it before either.
+    if (onLiveCard && rbSortedCards.count >= 2) return hit;
     return nil;
 }
+@end
+
+static UIView *RBLiveCardView(void) {
+    if (rbCurrentCardIndex >= rbSortedCards.count) return nil;
+    return [rbSortedCards[rbCurrentCardIndex] rbView];
+}
+
+@implementation RBReachDeckSwipeHandler
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    (void)g;
+    if (rbSortedCards.count < 2) return NO;
+    UIView *live = RBLiveCardView();
+    UIView *tv = touch.view;
+    if (!live || !tv || !(tv == live || [tv isDescendantOfView:live])) return NO;
+    for (UIView *v = tv; v && v != live.superview; v = v.superview) {
+        // The now-playing scrubber tracks horizontal drags itself, and an open
+        // row menu owns its touches: never steal either.
+        if (v.tag == 0x52444237 || v.tag == 0x52444232) return NO;
+        if ([v isKindOfClass:[UISlider class]]) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (![g isKindOfClass:[UIPanGestureRecognizer class]]) return YES;
+    CGPoint v = [(UIPanGestureRecognizer *)g velocityInView:g.view];
+    // Clearly horizontal only; anything vertical belongs to Reachability.
+    return fabs(v.x) > fabs(v.y) * 1.3;
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)pan {
+    UIView *live = RBLiveCardView();
+    UIView *host = pan.view;
+    if (!live || !host) return;
+    CGFloat width = MAX(CGRectGetWidth(host.bounds), 1.0);
+    CGFloat tx = [pan translationInView:host].x;
+
+    switch (pan.state) {
+        case UIGestureRecognizerStateBegan:
+            RBPrivacyArmInteraction();
+            self.startIndex = rbCurrentCardIndex;
+            [live.layer removeAllAnimations];
+            break;
+        case UIGestureRecognizerStateChanged: {
+            if (rbCurrentCardIndex != self.startIndex) break; // switched under us (privacy pop)
+            live.transform = CGAffineTransformMakeTranslation(tx, 0);
+            live.alpha = MAX(0.35, 1.0 - fabs(tx) / width * 0.9);
+            break;
+        }
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateFailed: {
+            CGFloat vx = [pan velocityInView:host].x;
+            BOOL fling = fabs(vx) > 600.0 && ((vx < 0) == (tx < 0));
+            BOOL commit = pan.state == UIGestureRecognizerStateEnded &&
+                          rbCurrentCardIndex == self.startIndex &&
+                          (fabs(tx) > 70.0 || fling);
+            NSUInteger count = rbSortedCards.count;
+            if (commit && count >= 2) {
+                NSInteger dir = (tx < 0) ? 1 : -1; // left = next
+                NSUInteger next = (dir > 0) ? (self.startIndex + 1) % count
+                                            : (self.startIndex + count - 1) % count;
+                UISelectionFeedbackGenerator *tick = [[UISelectionFeedbackGenerator alloc] init];
+                [tick selectionChanged];
+                NSUInteger gen = rbSwitchGeneration;
+                __weak typeof(self) weakSelf = self;
+                [UIView animateWithDuration:0.14
+                                      delay:0
+                                    options:UIViewAnimationOptionCurveEaseIn |
+                                            UIViewAnimationOptionBeginFromCurrentState
+                                 animations:^{
+                    live.transform = CGAffineTransformMakeTranslation(-dir * width * 0.6, 0);
+                    live.alpha = 0.0;
+                } completion:^(BOOL finished) {
+                    (void)finished;
+                    __strong typeof(self) strongSelf = weakSelf;
+                    // Something else switched meanwhile: it already reset the cards.
+                    if (!strongSelf || gen != rbSwitchGeneration || !rbContainer) return;
+                    [strongSelf.controller rbUserSwitchToIndex:next slide:dir];
+                }];
+            } else {
+                [UIView animateWithDuration:0.32
+                                      delay:0
+                     usingSpringWithDamping:0.82
+                      initialSpringVelocity:0
+                                    options:UIViewAnimationOptionBeginFromCurrentState |
+                                            UIViewAnimationOptionAllowUserInteraction
+                                 animations:^{
+                    live.transform = CGAffineTransformIdentity;
+                    live.alpha = 1.0;
+                } completion:nil];
+            }
+            NSUInteger armGen = RBPrivacyInteractionGeneration();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                RBPrivacyCancelInteractionIfCurrent(armGen);
+            });
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 @end
 
 %group RBContainer
@@ -556,6 +782,13 @@ static void RBReloadSettings(void) {
         // outline in a borderless deck and read as a stray line.
         rear.layer.borderWidth = (rbStyleBorder > 0.01) ? 0.5 : 0.0;
         rear.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.28].CGColor;
+        if (rbStyleGlass) {
+            // Same material as the cards; clipping keeps the blur in the band.
+            rear.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:rbStyleOpacity * 0.55];
+            rear.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18].CGColor;
+            rear.clipsToBounds = YES;
+            RBPinGlass(RBMakeGlass(), rear);
+        }
         [container addSubview:rear];
     }
 
@@ -620,7 +853,8 @@ static void RBReloadSettings(void) {
         // the pill as lucent as everything else and it stopped reading as a
         // control, so it keeps a floor of 0.55.
         CGFloat pillAlpha = MIN(MAX(rbStyleOpacity + 0.15, 0.55), 1.0);
-        tap.backgroundColor = [UIColor colorWithWhite:0.0 alpha:pillAlpha];
+        tap.backgroundColor = rbStyleGlass ? [UIColor colorWithWhite:1.0 alpha:0.16]
+                                           : [UIColor colorWithWhite:0.0 alpha:pillAlpha];
         tap.layer.cornerRadius = 7.5;
         tap.layer.cornerCurve = kCACornerCurveContinuous;
         tap.layer.borderWidth = 0.5;
@@ -747,6 +981,7 @@ static void RBReloadSettings(void) {
         v.alpha = 1.0;
         v.transform = CGAffineTransformIdentity;
         v.translatesAutoresizingMaskIntoConstraints = NO;
+        RBDecorateCard(card, v);
         // Card stack: exactly one card is laid out at a time.
         if (showPeek) v.hidden = (i != rbCurrentCardIndex);
         [stack addArrangedSubview:v];
@@ -754,6 +989,19 @@ static void RBReloadSettings(void) {
 
     rbContainer = container;
     [topEffect bringSubviewToFront:container];
+
+    // 0.6.16: horizontal swipe on the card switches cards (left = next,
+    // right = previous, wrapping). Vertical movement is never claimed, so the
+    // system's swipe-up dismiss is untouched; the grabber pill still works.
+    if (showPeek) {
+        if (!rbSwipeHandler) rbSwipeHandler = [[RBReachDeckSwipeHandler alloc] init];
+        rbSwipeHandler.controller = self;
+        UIPanGestureRecognizer *pan =
+            [[UIPanGestureRecognizer alloc] initWithTarget:rbSwipeHandler action:@selector(handlePan:)];
+        pan.delegate = rbSwipeHandler;
+        pan.maximumNumberOfTouches = 1;
+        [container addGestureRecognizer:pan];
+    }
 
     // 0.6.7: apply the per-card vertical offset before measuring, so the
     // nine-tile card's measured geometry reflects its actual (lower) position.
@@ -979,9 +1227,13 @@ static void RBReloadSettings(void) {
     UIView *incoming = target.rbView;
     if (incoming) {
         [incoming.layer removeAllAnimations];
+        NSInteger slide = rbSwitchSlide;
+        rbSwitchSlide = 0;
         [UIView performWithoutAnimation:^{
             incoming.alpha = 0.0;
-            incoming.transform = CGAffineTransformMakeScale(0.965, 0.965);
+            incoming.transform = (slide != 0)
+                ? CGAffineTransformMakeTranslation(slide * 56.0, 0)
+                : CGAffineTransformMakeScale(0.965, 0.965);
         }];
         __weak typeof(self) weakSelf = self;
         [UIView animateWithDuration:0.24
@@ -1018,21 +1270,10 @@ static void RBReloadSettings(void) {
         return;
     }
     NSUInteger next = (rbCurrentCardIndex + 1) % rbSortedCards.count;
-    rbCurrentCardIndex = next;
-    // 0.6.8: a grabber tap is an explicit user choice. Record it as the card
-    // to restore after a future privacy takeover, and if we were currently
-    // popping, take over for this content cycle so we don't yank them back.
-    rbUserChosenCardIndex = next;
-    if (rbPrivacyPopping) {
-        rbPrivacyPopping = NO;
-        rbPrivacyPopSuspended = YES;
-    }
-    // 0.6.2: NO outer animateWithDuration. rbShowCardAtIndex: now commits the
+    // 0.6.2: NO outer animateWithDuration. rbShowCardAtIndex: commits the
     // hidden / height change with performWithoutAnimation and runs exactly one
-    // self-contained fade. The old outer block animated UIStackView's hidden
-    // change and let two 0.24s animations fight over alpha/transform on rapid
-    // taps -> overlap, offset rows, icons that looked gone.
-    [self rbShowCardAtIndex:next];
+    // self-contained fade.
+    [self rbUserSwitchToIndex:next slide:0];
 
     __weak typeof(self) weakSelf = self;
     NSUInteger gen = RBPrivacyInteractionGeneration();
@@ -1041,6 +1282,21 @@ static void RBReloadSettings(void) {
         __strong typeof(self) strongSelf = weakSelf;
         if (strongSelf) RBPrivacyCancelInteractionIfCurrent(gen);
     });
+}
+
+%new
+- (void)rbUserSwitchToIndex:(NSUInteger)index slide:(NSInteger)slide {
+    if (index >= rbSortedCards.count) return;
+    // 0.6.8: a grabber tap (0.6.16: or a swipe) is an explicit user choice.
+    // Record it as the card to restore after a future privacy takeover, and if
+    // we were popping, stand down for this content cycle so we don't yank back.
+    rbUserChosenCardIndex = index;
+    if (rbPrivacyPopping) {
+        rbPrivacyPopping = NO;
+        rbPrivacyPopSuspended = YES;
+    }
+    rbSwitchSlide = slide;
+    [self rbShowCardAtIndex:index];
 }
 
 %new

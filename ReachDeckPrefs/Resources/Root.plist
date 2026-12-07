@@ -26,7 +26,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>开启两张及以上时叠成一摞：点左上角的胶囊切到下一张，右侧圆点表示当前位置。</string>
+			<string>开启两张及以上时叠成一摞：在卡片上左右滑动切换（左滑下一张），也可以点左上角的胶囊。右侧圆点表示当前位置。</string>
 			<key>label</key>
 			<string>卡片</string>
 		</dict>
@@ -164,9 +164,29 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>卡片默认在便捷访问区域下方；看不到卡片时可以试试固定在顶部。</string>
+			<string>毛玻璃会透出壁纸，不透明度越低越通透；纯色是原来的黑色卡片。卡片默认在便捷访问区域下方，看不到卡片时可以试试固定在顶部。</string>
 			<key>label</key>
 			<string>外观</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>id</key>
+			<string>cardStyle</string>
+			<key>key</key>
+			<string>cardStyle</string>
+			<key>validTitles</key>
+			<array>
+				<string>毛玻璃</string>
+				<string>纯色</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
 		</dict>
 		<dict>
 			<key>cell</key>
