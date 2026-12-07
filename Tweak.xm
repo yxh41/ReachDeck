@@ -11,37 +11,6 @@
 #import "RBQuickControlsCard.h"
 #import "RBTheme.h"
 
-// 0.6.18: a handful of lines for the swipe / dismiss path only, so a field
-// report can say which side won. Read with: oslog | grep ReachDeck
-// 0.6.19: also appended to ~/Documents/ReachDeck.log (= /var/mobile/Documents)
-// so a field report needs only Filza, not a live terminal.
-static void RDLogLine(NSString *line) {
-    NSLog(@"[ReachDeck] %@", line);
-    static dispatch_queue_t q;
-    static NSDateFormatter *df;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        q = dispatch_queue_create("reachdeck.log", DISPATCH_QUEUE_SERIAL);
-        df = [[NSDateFormatter alloc] init];
-        df.dateFormat = @"HH:mm:ss.SSS";
-    });
-    NSString *stamp = [df stringFromDate:[NSDate date]];
-    dispatch_async(q, ^{
-        NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/ReachDeck.log"];
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
-        if (!attrs || [attrs fileSize] > 256 * 1024) {
-            [fm createFileAtPath:path contents:[NSData data] attributes:nil];
-        }
-        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-        if (!fh) return;
-        [fh seekToEndOfFile];
-        [fh writeData:[[NSString stringWithFormat:@"%@ %@\n", stamp, line]
-                          dataUsingEncoding:NSUTF8StringEncoding]];
-        [fh closeFile];
-    });
-}
-#define RDLog(fmt, ...) RDLogLine([NSString stringWithFormat:fmt, ##__VA_ARGS__])
 
 // ============================================================================
 // ReachDeck — pluggable HUD for the Reachability window's empty half.
@@ -320,13 +289,6 @@ static BOOL rbTrackHasStart = NO;      // start is taken from the first move
 // card switched off live). Before, the live-disable path returned early from
 // addRBContainer and left the old deck mounted until the panel closed.
 static void RBUnmountDeck(void) {
-    if (rbContainer) {
-        // 0.6.19: who closed the panel. The top frames name the dismiss path.
-        NSArray<NSString *> *st = [NSThread callStackSymbols];
-        RDLog(@"deck unmount, stack:\n%@",
-              [[st subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)18, st.count))]
-                  componentsJoinedByString:@"\n"]);
-    }
     rbStickyRow = nil;
     rbTrackTouch = nil;
     rbTrackEngaged = NO;
@@ -526,8 +488,14 @@ static UIBezierPath *RBRearPath(CGRect r, CGFloat radius) {
     CGFloat frontTop = h - 0.5; // the band overlaps the card by 0.5pt
     CGFloat fr = MAX(self.frontRadius, 0.0);
     CGFloat H = frontTop + MAX(fr, 4.0) + 2.0;
+    // 0.6.24: cut 1pt INSIDE the front card's silhouette. Cutting exactly on
+    // its edge left two anti-aliased edges meeting at the side seams, which
+    // showed as a light notch on the solid style. The 1pt tuck sits under the
+    // front card's own border.
+    CGFloat ov = 1.0;
     UIBezierPath *front = [UIBezierPath bezierPathWithRoundedRect:
-        CGRectMake(-inset, frontTop, w + inset * 2.0, H + fr + 40.0) cornerRadius:fr];
+        CGRectMake(-inset + ov, frontTop + ov, w + (inset - ov) * 2.0, H + fr + 40.0)
+                                                     cornerRadius:MAX(fr - ov, 0.0)];
     CGRect area = CGRectMake(0, 0, w, H);
 
     if (!_fill) {
@@ -645,7 +613,6 @@ static void RBCancelSystemReachabilityGestures(void) {
     Class mc = objc_getClass("SBReachabilityManager");
     id mgr = [mc respondsToSelector:@selector(sharedInstance)] ? [mc sharedInstance] : nil;
     if (!mgr) return;
-    static BOOL logged = NO;
     for (Class c = object_getClass(mgr); c && c != [NSObject class]; c = class_getSuperclass(c)) {
         unsigned int n = 0;
         Ivar *ivars = class_copyIvarList(c, &n);
@@ -655,13 +622,10 @@ static void RBCancelSystemReachabilityGestures(void) {
             id val = object_getIvar(mgr, ivars[i]);
             if (![val isKindOfClass:[UIGestureRecognizer class]]) continue;
             UIGestureRecognizer *gr = (UIGestureRecognizer *)val;
-            if (!logged) RDLog(@"system gesture ivar %s = %@ state=%ld",
-                               ivar_getName(ivars[i]), NSStringFromClass([gr class]), (long)gr.state);
             if (gr.enabled) { gr.enabled = NO; gr.enabled = YES; }
         }
         free(ivars);
     }
-    logged = YES;
 }
 
 static UIView *RBLiveCardView(void) {
@@ -677,7 +641,6 @@ static UIView *RBLiveCardView(void) {
     UIView *live = RBLiveCardView();
     UIView *tv = touch.view;
     if (!live || !tv || !(tv == live || [tv isDescendantOfView:live])) return NO;
-    RDLog(@"swipe touch on %@", NSStringFromClass([tv class]));
     for (UIView *v = tv; v && v != live.superview; v = v.superview) {
         // The now-playing scrubber tracks horizontal drags itself, and an open
         // row menu owns its touches: never steal either.
@@ -736,7 +699,6 @@ static UIView *RBLiveCardView(void) {
 
     switch (phase) {
         case UIGestureRecognizerStateBegan:
-            RDLog(@"swipe began idx=%lu", (unsigned long)rbCurrentCardIndex);
             RBPrivacyArmInteraction();
             RBCancelSystemReachabilityGestures();
             self.startIndex = rbCurrentCardIndex;
@@ -760,8 +722,6 @@ static UIView *RBLiveCardView(void) {
                           rbCurrentCardIndex == self.startIndex &&
                           (fabs(tx) > 55.0 || fling);
             NSUInteger count = rbSortedCards.count;
-            RDLog(@"swipe end state=%ld tx=%.0f vx=%.0f commit=%d",
-                  (long)phase, tx, vx, commit);
             if (commit && count >= 2) {
                 NSInteger dir = (tx < 0) ? 1 : -1; // left = next
                 NSUInteger next = (dir > 0) ? (self.startIndex + 1) % count
@@ -1455,16 +1415,8 @@ static UIView *RBLiveCardView(void) {
 // calls deactivateReachability, so "open app" still collapses normally.
 - (void)deactivateReachability {
     if (rbEnabled && RBPrivacyInteractionActive()) {
-        RDLog(@"deactivateReachability swallowed (card interaction)");
         return;
     }
-    if (rbEnabled && rbContainer) {
-        NSArray<NSString *> *st = [NSThread callStackSymbols];
-        RDLog(@"deactivateReachability passed through, stack:\n%@",
-              [[st subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)14, st.count))]
-                  componentsJoinedByString:@"\n"]);
-    }
-
     %orig;
 }
 // 0.6.18 FIX: the manager is the delegate of SpringBoard's own reachability
@@ -1477,7 +1429,6 @@ static UIView *RBLiveCardView(void) {
     // the screen-edge pan after the finger had left), and never edge pans.
     if (rbEnabled && rbContainer && rbDeckTouchDown &&
         ![NSStringFromClass([g class]) containsString:@"ScreenEdge"]) {
-        RDLog(@"blocked system gesture %@", NSStringFromClass([g class]));
         return NO;
     }
     return %orig;
@@ -1604,10 +1555,6 @@ static void RBTrackTouches(UIEvent *event) {
         switch (t.phase) {
             case UITouchPhaseBegan:
                 if (onDeck) rbDeckTouchDown = YES;
-                if (onDeck) RDLog(@"track began on %@ win=%@ eligible=%d cards=%lu handler=%d",
-                                  NSStringFromClass([tv class]), NSStringFromClass([t.window class]),
-                                  RBSwipeEligibleView(tv), (unsigned long)rbSortedCards.count,
-                                  rbSwipeHandler != nil);
                 if (!rbTrackTouch && RBSwipeEligibleView(tv)) {
                     rbTrackTouch = t;
                     rbTrackEngaged = NO;
@@ -1647,12 +1594,10 @@ static void RBTrackTouches(UIEvent *event) {
                 if (!rbTrackEngaged) {
                     if (fabs(dy) > 14.0 && fabs(dy) > fabs(dx) * 1.2) {
                         rbTrackVetoed = YES;
-                        RDLog(@"track vetoed (vertical) dx=%.0f dy=%.0f", dx, dy);
                         break;
                     }
                     if (fabs(dx) > 10.0 && fabs(dx) > fabs(dy) * 1.2) {
                         rbTrackEngaged = YES;
-                        RDLog(@"track engaged dx=%.0f dy=%.0f", dx, dy);
                         rbSwallowControlActions = YES;
                         // The tile under the finger must not fire on lift.
                         for (UIView *v = tv; v && v != rbContainer; v = v.superview) {
@@ -1674,7 +1619,6 @@ static void RBTrackTouches(UIEvent *event) {
             case UITouchPhaseCancelled: {
                 if (onDeck || t == rbTrackTouch) rbDeckTouchDown = NO;
                 if (t != rbTrackTouch) break;
-                RDLog(@"track end phase=%ld engaged=%d vetoed=%d", (long)t.phase, rbTrackEngaged, rbTrackVetoed);
                 if (rbTrackEngaged) {
                     CGPoint p = [t locationInView:nil];
                     CFAbsoluteTime idle = CFAbsoluteTimeGetCurrent() - rbTrackLastT;
@@ -1701,20 +1645,7 @@ static void RBTrackTouches(UIEvent *event) {
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *candidate = %orig;
-    UIView *r = RBWindowHit(self, point, event, candidate);
-    // 0.6.19: one line per touch (throttled), so the log shows where a touch
-    // on the band actually went.
-    if (rbContainer) {
-        static CFAbsoluteTime last = 0;
-        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-        if (now - last > 0.3) {
-            last = now;
-            RDLog(@"window hit (%.0f,%.0f) orig=%@ -> %@ inDeck=%d",
-                  point.x, point.y, NSStringFromClass([candidate class]),
-                  NSStringFromClass([r class]), (int)(r && [r isDescendantOfView:rbContainer]));
-        }
-    }
-    return r;
+    return RBWindowHit(self, point, event, candidate);
 }
 
 %end
@@ -1733,7 +1664,6 @@ static void RBTrackTouches(UIEvent *event) {
 // 0.6.20: a swipe that started on a tile must not also press it.
 - (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event {
     if (rbSwallowControlActions && rbContainer && [self isDescendantOfView:rbContainer]) {
-        RDLog(@"swallowed tile action after swipe");
         return;
     }
     %orig;

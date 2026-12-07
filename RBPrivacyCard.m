@@ -519,27 +519,6 @@ void RBPrivacyCancelInteraction(void) {
         }
     }
 
-    // 0.2.16: 0.2.15 field log proved iOS 16 has NO
-    // activateApplicationFromSwitcher: on SBUIController (sel=0). Dump every
-    // activation/launch selector the REAL class exposes once, so the next run
-    // tells us exactly what is available instead of guessing again.
-    static dispatch_once_t rbProbeOnce;
-    dispatch_once(&rbProbeOnce, ^{
-        if (uiCtrl) {
-            unsigned int mcount = 0;
-            Method *mlist = class_copyMethodList([uiCtrl class], &mcount);
-            NSMutableArray *hits = [NSMutableArray array];
-            for (unsigned int i = 0; i < mcount; i++) {
-                NSString *mn = NSStringFromSelector(method_getName(mlist[i]));
-                if ([mn rangeOfString:@"activate" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                    [mn rangeOfString:@"launch" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                    [mn rangeOfString:@"openApp" options:NSCaseInsensitiveSearch].location != NSNotFound) {
-                    [hits addObject:mn];
-                }
-            }
-            free(mlist);
-        }
-    });
 
     // 0.2.16: FBSSystemService is the FrontBoard-side in-process actuator and
     // iOS 16 headers confirm -openApplication:options:withResult:. Try it with
