@@ -474,13 +474,16 @@ static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 @property (nonatomic, assign) CGFloat outlineExtend;
 @property (nonatomic, assign) BOOL useGlass;
 @property (nonatomic, strong) UIColor *tintFill;
+/// The front card's corner radius and how far the band is inset from it.
+@property (nonatomic, assign) CGFloat frontRadius;
+@property (nonatomic, assign) CGFloat frontInset;
 @end
 @implementation RBReachDeckRearView {
     UIView *_fill;
     UIView *_tint;
     CAShapeLayer *_fillMask;
     CAShapeLayer *_outline;
-    CALayer *_outlineMask;
+    CAShapeLayer *_outlineMask;
 }
 // Top-rounded rect with plain circular arcs. No implicit clamping: the caller
 // passes the same radius family for fill and outline, so both curves agree.
@@ -506,6 +509,20 @@ static UIBezierPath *RBRearPath(CGRect r, CGFloat radius) {
     CGFloat w = CGRectGetWidth(b), h = CGRectGetHeight(b);
     if (w < 1.0 || h < 1.0) return;
     self.backgroundColor = [UIColor clearColor];
+    self.clipsToBounds = NO;
+
+    // 0.6.20b: field report -- glass leaked at the two side seams. The band
+    // stopped flat at the front card's top line, but the front card's corners
+    // curve away there, leaving a sliver of band (or an empty notch) beside
+    // each corner. Fill and outline now run down past the seam and are cut by
+    // the front card's own silhouette, so they end exactly on its edge.
+    CGFloat inset = MAX(self.frontInset, 0.0);
+    CGFloat frontTop = h - 0.5; // the band overlaps the card by 0.5pt
+    CGFloat fr = MAX(self.frontRadius, 0.0);
+    CGFloat H = frontTop + MAX(fr, 4.0) + 2.0;
+    UIBezierPath *front = [UIBezierPath bezierPathWithRoundedRect:
+        CGRectMake(-inset, frontTop, w + inset * 2.0, H + fr + 40.0) cornerRadius:fr];
+    CGRect area = CGRectMake(0, 0, w, H);
 
     if (!_fill) {
         if (self.useGlass) {
@@ -522,38 +539,44 @@ static UIBezierPath *RBRearPath(CGRect r, CGFloat radius) {
         _fillMask = [CAShapeLayer layer];
         _fill.layer.mask = _fillMask;
     }
-    _fill.frame = b;
-    _tint.frame = b;
+    _fill.frame = area;
+    _tint.frame = area;
     _tint.backgroundColor = self.tintFill ?: [UIColor colorWithWhite:0 alpha:0.6];
-    _fillMask.frame = b;
-    _fillMask.path = RBRearPath(b, self.outlineRadius).CGPath;
-    // The tint shares the exact shape (a second mask layer: one layer can't
-    // mask two views).
+    UIBezierPath *fillPath = RBRearPath(area, self.outlineRadius);
+    [fillPath appendPath:front];
+    fillPath.usesEvenOddFillRule = YES;
+    _fillMask.frame = area;
+    _fillMask.fillRule = kCAFillRuleEvenOdd;
+    _fillMask.path = fillPath.CGPath;
+    // The tint shares the exact shape (one layer can't mask two views).
     CAShapeLayer *tm = [CAShapeLayer layer];
-    tm.frame = b;
-    tm.path = _fillMask.path;
+    tm.frame = area;
+    tm.fillRule = kCAFillRuleEvenOdd;
+    tm.path = fillPath.CGPath;
     _tint.layer.mask = tm;
 
     if (self.outlineWidth <= 0.01) { [_outline removeFromSuperlayer]; _outline = nil; return; }
     if (!_outline) {
         _outline = [CAShapeLayer layer];
         _outline.fillColor = [UIColor clearColor].CGColor;
-        _outlineMask = [CALayer layer];
-        _outlineMask.backgroundColor = [UIColor blackColor].CGColor;
+        _outlineMask = [CAShapeLayer layer];
         _outline.mask = _outlineMask;
         [self.layer addSublayer:_outline];
     }
     CGFloat lw = self.outlineWidth;
     CGFloat ins = lw * 0.5;
-    CGFloat H = h + MAX(self.outlineExtend, 0.0);
-    // Same function, same radius, centred on the fill's edge: the stroke's
-    // middle runs exactly along the blur's boundary.
-    _outline.frame = CGRectMake(0, 0, w, H + lw);
+    _outline.frame = area;
     _outline.lineWidth = lw;
     _outline.strokeColor = (self.outlineColor ?: [UIColor whiteColor]).CGColor;
+    // Concentric with the fill's edge, so the stroke sits right on the blur.
     _outline.path = RBRearPath(CGRectMake(ins, ins, w - lw, H), self.outlineRadius - ins).CGPath;
-    // Hide only the closing bottom edge: the band is the top of a card.
-    _outlineMask.frame = CGRectMake(-lw, -lw, w + lw * 2.0, H + lw * 0.5 - lw);
+    // Everything except the front card: the sides stop on its border and the
+    // closing bottom edge (inside the card) disappears.
+    UIBezierPath *om = [UIBezierPath bezierPathWithRect:CGRectInset(area, -lw * 2.0, -lw * 2.0)];
+    [om appendPath:front];
+    _outlineMask.frame = area;
+    _outlineMask.fillRule = kCAFillRuleEvenOdd;
+    _outlineMask.path = om.CGPath;
 }
 @end
 
@@ -915,13 +938,8 @@ static UIView *RBLiveCardView(void) {
         // Follow the user's border setting, at the front card's own colour.
         rv.outlineWidth = (rbStyleBorder > 0.01) ? MIN(rbStyleBorder, 1.0) : 0.0;
         rv.outlineColor = [[UIColor whiteColor] colorWithAlphaComponent:(rbStyleGlass ? 0.20 : 0.40)];
-        {
-            // The side lines start 8pt inside the front card's edge; there the
-            // front card's corner (radius R) has dropped R - sqrt(R^2-(R-8)^2).
-            CGFloat R = rbStyleCorner;
-            CGFloat drop = (R > 8.0) ? (R - sqrt(R * R - (R - 8.0) * (R - 8.0))) : 0.0;
-            rv.outlineExtend = MAX(drop - 0.5, 0.0);
-        }
+        rv.frontRadius = rbStyleCorner;
+        rv.frontInset = 8.0; // matches the band's leading/trailing constraints
         [container addSubview:rear];
     }
 
@@ -1612,6 +1630,10 @@ static void RBTrackTouches(UIEvent *event) {
         switch (t.phase) {
             case UITouchPhaseBegan:
                 if (onDeck) rbDeckTouchDown = YES;
+                if (onDeck) RDLog(@"track began on %@ win=%@ eligible=%d cards=%lu handler=%d",
+                                  NSStringFromClass([tv class]), NSStringFromClass([t.window class]),
+                                  RBSwipeEligibleView(tv), (unsigned long)rbSortedCards.count,
+                                  rbSwipeHandler != nil);
                 if (!rbTrackTouch && RBSwipeEligibleView(tv)) {
                     rbTrackTouch = t;
                     rbTrackEngaged = NO;
@@ -1635,7 +1657,11 @@ static void RBTrackTouches(UIEvent *event) {
                 rbTrackLastPt = p;
                 rbTrackLastT = now;
                 if (!rbTrackEngaged) {
-                    if (fabs(dy) > 12.0 && fabs(dy) >= fabs(dx)) { rbTrackVetoed = YES; break; }
+                    if (fabs(dy) > 12.0 && fabs(dy) >= fabs(dx)) {
+                        rbTrackVetoed = YES;
+                        RDLog(@"track vetoed (vertical) dx=%.0f dy=%.0f", dx, dy);
+                        break;
+                    }
                     if (fabs(dx) > 12.0 && fabs(dx) > fabs(dy) * 1.3) {
                         rbTrackEngaged = YES;
                         rbSwallowControlActions = YES;
@@ -1659,6 +1685,7 @@ static void RBTrackTouches(UIEvent *event) {
             case UITouchPhaseCancelled: {
                 if (onDeck || t == rbTrackTouch) rbDeckTouchDown = NO;
                 if (t != rbTrackTouch) break;
+                RDLog(@"track end phase=%ld engaged=%d vetoed=%d", (long)t.phase, rbTrackEngaged, rbTrackVetoed);
                 if (rbTrackEngaged) {
                     CGPoint p = [t locationInView:rbContainer];
                     CFAbsoluteTime idle = CFAbsoluteTimeGetCurrent() - rbTrackLastT;
@@ -1683,11 +1710,6 @@ static void RBTrackTouches(UIEvent *event) {
 
 %hook SBReachabilityWindow
 
-- (void)sendEvent:(UIEvent *)event {
-    RBTrackTouches(event);
-    %orig;
-}
-
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *candidate = %orig;
     UIView *r = RBWindowHit(self, point, event, candidate);
@@ -1706,6 +1728,16 @@ static void RBTrackTouches(UIEvent *event) {
     return r;
 }
 
+%end
+
+%hook UIApplication
+// 0.6.20b: the 0.6.20 log showed no touch phases at all from the reachability
+// window's sendEvent:, so tap the stream one level up, where every touch event
+// in SpringBoard passes whatever window it is routed to.
+- (void)sendEvent:(UIEvent *)event {
+    if (rbContainer) RBTrackTouches(event);
+    %orig;
+}
 %end
 
 %hook UIControl
