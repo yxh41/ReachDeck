@@ -445,6 +445,11 @@ static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 /// The front card's corner radius and how far the band is inset from it.
 @property (nonatomic, assign) CGFloat frontRadius;
 @property (nonatomic, assign) CGFloat frontInset;
+/// 0.6.25: how many layers sit in front of this edge (1 = the card, 2 = the
+/// near edge and then the card), and the vertical step between them. Every
+/// layer in front cuts this edge, not only the nearest one.
+@property (nonatomic, assign) NSInteger frontLayers;
+@property (nonatomic, assign) CGFloat frontStep;
 @end
 @implementation RBReachDeckRearView {
     UIView *_fill;
@@ -488,14 +493,31 @@ static UIBezierPath *RBRearPath(CGRect r, CGFloat radius) {
     CGFloat frontTop = h - 0.5; // the band overlaps the card by 0.5pt
     CGFloat fr = MAX(self.frontRadius, 0.0);
     CGFloat H = frontTop + MAX(fr, 4.0) + 2.0;
-    // 0.6.24: cut 1pt INSIDE the front card's silhouette. Cutting exactly on
-    // its edge left two anti-aliased edges meeting at the side seams, which
-    // showed as a light notch on the solid style. The 1pt tuck sits under the
-    // front card's own border.
-    CGFloat ov = 1.0;
-    UIBezierPath *front = [UIBezierPath bezierPathWithRoundedRect:
-        CGRectMake(-inset + ov, frontTop + ov, w + (inset - ov) * 2.0, H + fr + 40.0)
-                                                     cornerRadius:MAX(fr - ov, 0.0)];
+    // 0.6.25: field report (solid style, screenshot) -- short dark "tails" hung
+    // beside the front card's top corners. The far edge was cut only by the
+    // near edge, so its sides kept running down through the near edge's corner
+    // gap and into the card's corner. Now every layer in front cuts it: the
+    // cutter is the UNION of all their silhouettes, each 10pt wider and one
+    // step lower than the last. The 0.6.24 1pt tuck is gone too (it let the
+    // fill show through the translucent card's corner).
+    NSInteger layers = MAX(self.frontLayers, (NSInteger)1);
+    CGFloat step = MAX(self.frontStep, 0.0);
+    H += step * (CGFloat)(layers - 1);
+    CGPathRef cut = NULL;
+    for (NSInteger j = 0; j < layers; j++) {
+        CGFloat ji = inset * (CGFloat)(j + 1);
+        CGFloat jt = frontTop + step * (CGFloat)j;
+        UIBezierPath *one = [UIBezierPath bezierPathWithRoundedRect:
+            CGRectMake(-ji, jt, w + ji * 2.0, H + fr + 40.0) cornerRadius:fr];
+        if (!cut) {
+            cut = CGPathCreateCopy(one.CGPath);
+        } else if (@available(iOS 16.0, *)) {
+            CGPathRef u = CGPathCreateCopyByUnioningPath(cut, one.CGPath, false);
+            if (u) { CGPathRelease(cut); cut = u; }
+        }
+    }
+    UIBezierPath *front = [UIBezierPath bezierPathWithCGPath:cut];
+    CGPathRelease(cut);
     CGRect area = CGRectMake(0, 0, w, H);
 
     if (!_fill) {
@@ -923,6 +945,8 @@ static UIView *RBLiveCardView(void) {
                                (rbStyleGlass ? 0.20 : 0.36) - 0.06 * k];
             rv.frontRadius = R;
             rv.frontInset = 10.0; // each edge is 10pt narrower per side
+            rv.frontLayers = k + 1;
+            rv.frontStep = kRBPeekEdge;
             if (k == 0) rear = rv; else rearFar = rv;
         }
         // Far edge first so the near edge paints over its bottom.
