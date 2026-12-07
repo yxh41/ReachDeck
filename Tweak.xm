@@ -1535,6 +1535,18 @@ static UIView *RBLiveCardView(void) {
 // lands on one of OUR tagged rows; every other touch keeps the original result,
 // so Reachability gestures are untouched.
 static UIView *RBWindowHit(UIWindow *win, CGPoint point, UIEvent *event, UIView *candidate) {
+    // 0.6.30: hit-test an open clipboard preview ourselves, before anything
+    // else. 0.6.29 only checked the window's own answer, but %orig never
+    // returns the overlay for points in the reachability top band.
+    UIView *ov = RBClipPreviewOverlay;
+    if (ov && ov.window && !ov.hidden && ov.alpha > 0.01 && ov.userInteractionEnabled) {
+        CGPoint p = [ov convertPoint:point fromView:win];
+        if ([ov pointInside:p withEvent:event]) {
+            UIView *h = [ov hitTest:p withEvent:event];
+            rbStickyRow = nil;
+            return h ?: ov;
+        }
+    }
     if (!rbTopEffect || !rbContainer) return candidate;
 
     // 0.6.29: the clipboard preview sits on this window above the deck. Its

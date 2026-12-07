@@ -19,6 +19,7 @@ static NSInteger const kRBClipActionBase = 0x5243; // preview action buttons ('R
 // 0.6.29: preview overlay tag ('RDBV'); the window hitTest bridge returns any
 // hit inside it unchanged instead of redirecting to the deck row underneath.
 static NSInteger const kRBClipOverlayTag = 0x52444256;
+__weak UIView *RBClipPreviewOverlay = nil;
 
 typedef NS_ENUM(NSInteger, RBClipAction) {
     RBClipActionRestore = 0,
@@ -818,6 +819,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     [overlay addSubview:panel];
     [win addSubview:overlay];
     self.previewOverlay = overlay;
+    RBClipPreviewOverlay = overlay;
 
     overlay.alpha = 0.0;
     panel.transform = CGAffineTransformMakeScale(0.94, 0.94);
@@ -932,6 +934,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     UIView *overlay = self.previewOverlay;
     if (!overlay) return;
     self.previewOverlay = nil;
+    if (RBClipPreviewOverlay == overlay) RBClipPreviewOverlay = nil;
     if (!animated) {
         [overlay removeFromSuperview];
 

@@ -8,6 +8,11 @@
 #import <UIKit/UIKit.h>
 #import "RBCardProtocol.h"
 
+// 0.6.30: the open clipboard preview, if any. The window hitTest bridge in
+// Tweak.xm hit-tests it first: the reachability window does not route touches
+// in the top band to it on its own, so its buttons were never pressed.
+extern __weak UIView *RBClipPreviewOverlay;
+
 @interface RBClipboardCard : NSObject <RBCard>
 
 /// Shared appearance settings; same semantics as RBPrivacyCard.
