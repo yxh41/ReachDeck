@@ -131,7 +131,11 @@ static NSInteger rbSwitchSlide = 0;
 //   rbPeekLabel next card's short name inside that pill
 // 0.3.5: 14 -> 22. The pill is 15pt tall and must not cross the seam, so the
 // band has to be tall enough to host it with ~3.5pt of padding above and below.
-static CGFloat const kRBPeekOffset = 22.0; // how far the rear card sticks out
+// 0.6.23: iOS widget-stack look -- two thin card edges (6.5pt each) instead
+// of one 22pt band with a pill. kRBPeekOffset is their total height.
+static CGFloat const kRBPeekEdge = 6.5;
+static CGFloat const kRBPeekOffset = 13.0; // how far the stacked edges stick out
+static NSArray<UIView *> *rbPeekFadeViews = nil; // fade out while a swipe drags
 static UIControl *rbPeekTap = nil;
 static UILabel *rbPeekLabel = nil;
 // 0.4.0: page dots on the band's right side. The pill only says "tap for the
@@ -331,6 +335,7 @@ static void RBUnmountDeck(void) {
     rbPeekTap = nil;
     rbPeekLabel = nil;
     rbPeekDots = nil;
+    rbPeekFadeViews = nil;
     rbStackView = nil;
     rbStackTopConstraint = nil;
     rbStackCenterYConstraint = nil;
@@ -742,6 +747,9 @@ static UIView *RBLiveCardView(void) {
             if (rbCurrentCardIndex != self.startIndex) break; // switched under us (privacy pop)
             live.transform = CGAffineTransformMakeTranslation(tx, 0);
             live.alpha = MAX(0.35, 1.0 - fabs(tx) / width * 0.9);
+            // 0.6.23: the stacked edges belong to the card at rest; they melt
+            // away as it moves so its cut-out never shows.
+            for (UIView *e in rbPeekFadeViews) e.alpha = MAX(0.0, 1.0 - fabs(tx) / 50.0);
             break;
         }
         case UIGestureRecognizerStateEnded:
@@ -769,12 +777,22 @@ static UIView *RBLiveCardView(void) {
                                  animations:^{
                     live.transform = CGAffineTransformMakeTranslation(-dir * width * 0.6, 0);
                     live.alpha = 0.0;
+                    for (UIView *e in rbPeekFadeViews) e.alpha = 0.0;
                 } completion:^(BOOL finished) {
                     (void)finished;
                     __strong typeof(self) strongSelf = weakSelf;
                     // Something else switched meanwhile: it already reset the cards.
                     if (!strongSelf || gen != rbSwitchGeneration || !rbContainer) return;
                     [strongSelf.controller rbUserSwitchToIndex:next slide:dir];
+                    // The edges settle back in behind the card that slid in.
+                    NSArray<UIView *> *edges = rbPeekFadeViews;
+                    [UIView animateWithDuration:0.26
+                                          delay:0.12
+                                        options:UIViewAnimationOptionCurveEaseOut |
+                                                UIViewAnimationOptionAllowUserInteraction
+                                     animations:^{
+                        for (UIView *e in edges) e.alpha = 1.0;
+                    } completion:nil];
                 }];
             } else {
                 [UIView animateWithDuration:0.32
@@ -786,6 +804,7 @@ static UIView *RBLiveCardView(void) {
                                  animations:^{
                     live.transform = CGAffineTransformIdentity;
                     live.alpha = 1.0;
+                    for (UIView *e in rbPeekFadeViews) e.alpha = 1.0;
                 } completion:nil];
             }
             NSUInteger armGen = RBPrivacyInteractionGeneration();
@@ -921,26 +940,33 @@ static UIView *RBLiveCardView(void) {
     // never extends behind the front card cannot bleed through at all.
     // The rear card is deliberately NOT a real card view: a real one brings its
     // own rows and hitTest and would steal touches from underneath.
-    UIView *rear = nil;
+    // 0.6.23: stacked edges. edgeNear sits right behind the front card, edgeFar
+    // behind that (only with three or more cards). Each is a real top-of-card
+    // shape: fill and outline share one path and are cut by the card in front.
+    UIView *rear = nil;      // edgeNear (kept as `rear` for the code below)
+    UIView *rearFar = nil;
     if (showPeek) {
-        rear = [[RBReachDeckRearView alloc] initWithFrame:CGRectZero];
-        rear.translatesAutoresizingMaskIntoConstraints = NO;
-        rear.userInteractionEnabled = NO;
-        // SAME alpha as the card on purpose: depth comes from the inset + the
-        // offset + the light line, so the stack survives any opacity setting
-        // (a "dimmer behind" vanishes exactly when the card gets more lucent).
-        RBReachDeckRearView *rv = (RBReachDeckRearView *)rear;
-        rv.useGlass = rbStyleGlass;
-        // Same material as the cards, a shade darker so it sits behind.
-        rv.tintFill = rbStyleGlass
-            ? [[UIColor blackColor] colorWithAlphaComponent:MIN(rbStyleOpacity * 0.5 + 0.12, 1.0)]
-            : [UIColor colorWithWhite:0.0 alpha:rbStyleOpacity];
-        rv.outlineRadius = MIN(rbStyleCorner + 2.0, 24.0);
-        // Follow the user's border setting, at the front card's own colour.
-        rv.outlineWidth = (rbStyleBorder > 0.01) ? MIN(rbStyleBorder, 1.0) : 0.0;
-        rv.outlineColor = [[UIColor whiteColor] colorWithAlphaComponent:(rbStyleGlass ? 0.20 : 0.40)];
-        rv.frontRadius = rbStyleCorner;
-        rv.frontInset = 8.0; // matches the band's leading/trailing constraints
+        CGFloat R = rbStyleCorner;
+        CGFloat lw = (rbStyleBorder > 0.01) ? MIN(rbStyleBorder, 1.0) : 0.0;
+        for (int k = 0; k < 2; k++) {
+            if (k == 1 && sorted.count < 3) break;
+            RBReachDeckRearView *rv = [[RBReachDeckRearView alloc] initWithFrame:CGRectZero];
+            rv.translatesAutoresizingMaskIntoConstraints = NO;
+            rv.userInteractionEnabled = NO;
+            rv.useGlass = rbStyleGlass;
+            // Each layer back is a shade darker, the way a real stack recedes.
+            CGFloat base = rbStyleGlass ? (rbStyleOpacity * 0.5 + 0.14) : rbStyleOpacity;
+            rv.tintFill = [[UIColor blackColor] colorWithAlphaComponent:MIN(base + 0.10 * k, 1.0)];
+            rv.outlineRadius = R;
+            rv.outlineWidth = lw;
+            rv.outlineColor = [[UIColor whiteColor] colorWithAlphaComponent:
+                               (rbStyleGlass ? 0.20 : 0.36) - 0.06 * k];
+            rv.frontRadius = R;
+            rv.frontInset = 10.0; // each edge is 10pt narrower per side
+            if (k == 0) rear = rv; else rearFar = rv;
+        }
+        // Far edge first so the near edge paints over its bottom.
+        if (rearFar) [container addSubview:rearFar];
         [container addSubview:rear];
     }
 
@@ -985,35 +1011,14 @@ static UIView *RBLiveCardView(void) {
     // 0.3.3: the shadow + grabber are created AFTER the stack so they render
     // above the card (a sibling added earlier would be covered by it).
     if (showPeek && rear) {
-        // 0.3.5: the 1pt light line is gone. The front card now casts a shadow
-        // down onto the rear band, so the two planes separate by shading
-        // instead of by a hard hairline that fought the card's own border.
-        RBReachDeckShadowView *shade = [[RBReachDeckShadowView alloc] initWithFrame:CGRectZero];
-        shade.translatesAutoresizingMaskIntoConstraints = NO;
-        shade.layer.cornerRadius = MIN(rbStyleCorner + 2.0, 24.0);
-        shade.layer.cornerCurve = kCACornerCurveContinuous;
-        shade.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-        shade.layer.masksToBounds = YES;
-        // 0.6.17: on glass the gradient muddied the blur; the darker band tint
-        // already separates the planes there.
-        shade.hidden = rbStyleGlass;
-        [container addSubview:shade];
-
+        // Invisible tap target over the edges: a tap still steps to the next
+        // card, the way the old pill did ('RDB4' keeps the hitTest bridge).
         RBReachDeckPeekButton *tap = [[RBReachDeckPeekButton alloc] initWithFrame:CGRectZero];
         tap.translatesAutoresizingMaskIntoConstraints = NO;
-        tap.tag = 0x52444234; // 'RDB4': accepted by the hitTest bridge
+        tap.tag = 0x52444234;
         tap.userInteractionEnabled = YES;
+        tap.backgroundColor = [UIColor clearColor];
         tap.accessibilityTraits = UIAccessibilityTraitButton;
-        // A handle has to stay tangible: at 20% card opacity "+0.15" would make
-        // the pill as lucent as everything else and it stopped reading as a
-        // control, so it keeps a floor of 0.55.
-        CGFloat pillAlpha = MIN(MAX(rbStyleOpacity + 0.15, 0.55), 1.0);
-        tap.backgroundColor = rbStyleGlass ? [UIColor colorWithWhite:1.0 alpha:0.16]
-                                           : [UIColor colorWithWhite:0.0 alpha:pillAlpha];
-        tap.layer.cornerRadius = 7.5;
-        tap.layer.cornerCurve = kCACornerCurveContinuous;
-        tap.layer.borderWidth = 0.5;
-        tap.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.45].CGColor;
         [tap addTarget:self action:@selector(rbPeekTouchDown:)
       forControlEvents:UIControlEventTouchDown];
         [tap addTarget:self action:@selector(rbPeekTouchUp:)
@@ -1024,67 +1029,30 @@ static UIView *RBLiveCardView(void) {
                         UIControlEventTouchDragExit)];
         [container addSubview:tap];
         rbPeekTap = tap;
+        rbPeekLabel = nil;
 
-        UIImageView *chevron = [[UIImageView alloc] initWithImage:
-                                [UIImage systemImageNamed:@"chevron.up"]];
-        chevron.translatesAutoresizingMaskIntoConstraints = NO;
-        chevron.contentMode = UIViewContentModeScaleAspectFit;
-        chevron.tintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.60];
-        chevron.userInteractionEnabled = NO;
-        [tap addSubview:chevron];
-
-        UILabel *name = [[UILabel alloc] init];
-        name.translatesAutoresizingMaskIntoConstraints = NO;
-        name.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-        name.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.85];
-        name.textAlignment = NSTextAlignmentLeft;
-        name.lineBreakMode = NSLineBreakByTruncatingTail;
-        name.userInteractionEnabled = NO;
-        [tap addSubview:name];
-        rbPeekLabel = name;
-
-        [NSLayoutConstraint activateConstraints:@[
-            // rear band: 8pt inset, kRBPeekOffset higher, and ONLY the band --
-            // the 0.5pt tail into the card just hides the anti-aliased seam.
-            [rear.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:8],
-            [rear.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-8],
-            [rear.topAnchor constraintEqualToAnchor:stack.topAnchor constant:-kRBPeekOffset],
-            [rear.heightAnchor constraintEqualToConstant:(kRBPeekOffset + 0.5)],
-            // shadow: exactly the band, ending on the front card's top edge so
-            // the darkest stop sits against the seam (top corners only, which is
-            // why it can be anchored to the band's own box).
-            [shade.leadingAnchor constraintEqualToAnchor:rear.leadingAnchor],
-            [shade.trailingAnchor constraintEqualToAnchor:rear.trailingAnchor],
-            [shade.topAnchor constraintEqualToAnchor:rear.topAnchor],
-            [shade.bottomAnchor constraintEqualToAnchor:stack.topAnchor],
-            // 0.3.5 grabber: entirely ON the rear band, flush with its left edge.
-            // centreY is measured from the seam upwards so the pill can never
-            // creep over the front card whatever the band height is. The 14pt
-            // inset keeps the pill clear of the band's own top-left arc (radius
-            // corner+2 curls ~7pt inwards at this height).
-            [tap.leadingAnchor constraintEqualToAnchor:rear.leadingAnchor constant:14],
-            [tap.centerYAnchor constraintEqualToAnchor:stack.topAnchor
-                                             constant:-(kRBPeekOffset * 0.5)],
-            [tap.widthAnchor constraintEqualToConstant:84],
-            [tap.heightAnchor constraintEqualToConstant:15],
-            [chevron.leadingAnchor constraintEqualToAnchor:tap.leadingAnchor constant:10],
-            [chevron.centerYAnchor constraintEqualToAnchor:tap.centerYAnchor],
-            [chevron.widthAnchor constraintEqualToConstant:10],
-            [chevron.heightAnchor constraintEqualToConstant:10],
-            [name.leadingAnchor constraintEqualToAnchor:chevron.trailingAnchor constant:5],
-            [name.trailingAnchor constraintEqualToAnchor:tap.trailingAnchor constant:-8],
-            [name.centerYAnchor constraintEqualToAnchor:tap.centerYAnchor],
+        NSMutableArray *edgeCons = [NSMutableArray arrayWithArray:@[
+            [rear.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:10],
+            [rear.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-10],
+            [rear.topAnchor constraintEqualToAnchor:stack.topAnchor constant:-kRBPeekEdge],
+            [rear.heightAnchor constraintEqualToConstant:(kRBPeekEdge + 0.5)],
+            [tap.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:24],
+            [tap.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-24],
+            [tap.bottomAnchor constraintEqualToAnchor:stack.topAnchor],
+            [tap.heightAnchor constraintEqualToConstant:(kRBPeekOffset + 4.0)],
         ]];
+        if (rearFar) {
+            [edgeCons addObjectsFromArray:@[
+                [rearFar.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:20],
+                [rearFar.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-20],
+                [rearFar.topAnchor constraintEqualToAnchor:stack.topAnchor constant:-kRBPeekEdge * 2.0],
+                [rearFar.heightAnchor constraintEqualToConstant:(kRBPeekEdge + 0.5)],
+            ]];
+        }
+        [NSLayoutConstraint activateConstraints:edgeCons];
 
-        // Self-evidence for the 0.3.5 geometry: these are the exact values the
-        // band, the shade and the pill were built with, so a report can be
-        // checked without guessing what the sliders were set to.
-
-        // 0.4.0: page dots on the right of the band, mirroring the pill on the
-        // left. The pill says what the next tap does; the dots say where in the
-        // cycle you already are, which the pill alone cannot express once the
-        // deck holds three cards. Capped at 5 so a long deck cannot overflow.
-        NSUInteger dotCount = MIN(sorted.count, (NSUInteger)5);
+        // Page dots, centred on the near edge (decorative, never tagged).
+        NSUInteger dotCount = MIN(sorted.count, (NSUInteger)6);
         UIStackView *dots = [[UIStackView alloc] init];
         dots.axis = UILayoutConstraintAxisHorizontal;
         dots.spacing = 4.0;
@@ -1095,20 +1063,23 @@ static UIView *RBLiveCardView(void) {
             UIView *dot = [[UIView alloc] initWithFrame:CGRectZero];
             dot.translatesAutoresizingMaskIntoConstraints = NO;
             dot.userInteractionEnabled = NO;
-            dot.layer.cornerRadius = 2.0;
-            [dot.widthAnchor constraintEqualToConstant:4.0].active = YES;
-            [dot.heightAnchor constraintEqualToConstant:4.0].active = YES;
+            dot.layer.cornerRadius = 1.5;
+            [dot.widthAnchor constraintEqualToConstant:3.0].active = YES;
+            [dot.heightAnchor constraintEqualToConstant:3.0].active = YES;
             [dots addArrangedSubview:dot];
         }
         [container addSubview:dots];
         rbPeekDots = dots;
         [NSLayoutConstraint activateConstraints:@[
-            [dots.trailingAnchor constraintEqualToAnchor:rear.trailingAnchor constant:-14],
+            [dots.centerXAnchor constraintEqualToAnchor:stack.centerXAnchor],
             [dots.centerYAnchor constraintEqualToAnchor:stack.topAnchor
-                                           constant:-(kRBPeekOffset * 0.5)],
+                                               constant:-(kRBPeekEdge * 0.5)],
         ]];
 
-        // Name of the card sitting behind, so the pill says what it switches to.
+        NSMutableArray *fade = [NSMutableArray arrayWithObjects:rear, dots, nil];
+        if (rearFar) [fade addObject:rearFar];
+        rbPeekFadeViews = [fade copy];
+
         NSUInteger nextIdx = (rbCurrentCardIndex + 1) % sorted.count;
         [self rbPeekNameForIndex:nextIdx];
         [self rbUpdatePeekDots];
@@ -1116,6 +1087,7 @@ static UIView *RBLiveCardView(void) {
         rbPeekTap = nil;
         rbPeekLabel = nil;
         rbPeekDots = nil;
+        rbPeekFadeViews = nil;
     }
 
     for (NSUInteger i = 0; i < sorted.count; i++) {
@@ -1423,7 +1395,8 @@ static UIView *RBLiveCardView(void) {
     // 0.6.2: NO outer animateWithDuration. rbShowCardAtIndex: commits the
     // hidden / height change with performWithoutAnimation and runs exactly one
     // self-contained fade.
-    [self rbUserSwitchToIndex:next slide:0];
+    // 0.6.23: same motion as a left swipe (next card slides in from the right).
+    [self rbUserSwitchToIndex:next slide:1];
 
     __weak typeof(self) weakSelf = self;
     NSUInteger gen = RBPrivacyInteractionGeneration();
