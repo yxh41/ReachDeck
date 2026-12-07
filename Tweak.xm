@@ -271,7 +271,9 @@ static void RBReadPrefs(void) {
     CGFloat bd = d[@"cardBorder"] ? [d[@"cardBorder"] floatValue] : 1;
     rbStyleBorder = bd < 0 ? 0 : (bd > 3 ? 3 : bd);
     rbStyleCompact = d[@"cardCompact"] ? [d[@"cardCompact"] boolValue] : NO;
-    rbStyleGlass = d[@"cardStyle"] ? ([d[@"cardStyle"] integerValue] == 0) : YES;
+    // 0.6.27: the solid style was removed from Settings; always glass, and a
+    // leftover cardStyle=1 from an older install is ignored.
+    rbStyleGlass = YES;
     RBThemeSetGlass(rbStyleGlass); // cards rebuild on the next RBRebuildCards
 }
 

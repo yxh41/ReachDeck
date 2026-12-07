@@ -9,6 +9,7 @@ static NSUInteger sRBThemeGen = 0;
 #import <objc/message.h>     // objc_msgSend (explicit casts below need the decl)
 #import <string.h>           // strstr in rbq_pick
 #import <stdlib.h>           // free in rbq_responders
+#import <math.h>             // isfinite in the brightness bar
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Private-API helpers. Ported from the vcamx drawer's vcam_sys_* set, which was
@@ -675,6 +676,113 @@ static NSInteger const kRBQRootTag = 0x5244424C;   // 'RDBL'
 static NSInteger const kRBQTileTag = 0x5244424D;   // 'RDBM' + index (0..5)
 static NSUInteger const kRBQTilesPerRow = 3;
 
+// 0.6.27: brightness bar. UISlider did not move on device: on iOS 16 it drags
+// through its own gesture recognizer, and recognizers never start in the
+// Reachability window. Plain UIControl touch tracking (like the now-playing
+// scrubber) claims the touch directly. Tagged 'RDB7' so the deck's swipe
+// tracker leaves it alone, like the scrubber.
+@interface RBQBrightnessBar : UIControl
+@property (nonatomic, assign) CGFloat value;   // 0..1
+@property (nonatomic, assign, readonly) BOOL rbTracking;
+@end
+
+@implementation RBQBrightnessBar {
+    UIView *_track;
+    UIView *_fill;
+    UIView *_knob;
+    BOOL _tracking;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.tag = 0x52444237;
+        self.backgroundColor = [UIColor clearColor];
+        _track = [[UIView alloc] initWithFrame:CGRectZero];
+        _track.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22];
+        _track.userInteractionEnabled = NO;
+        [self addSubview:_track];
+        _fill = [[UIView alloc] initWithFrame:CGRectZero];
+        _fill.backgroundColor = [UIColor systemOrangeColor];
+        _fill.userInteractionEnabled = NO;
+        [self addSubview:_fill];
+        _knob = [[UIView alloc] initWithFrame:CGRectZero];
+        _knob.backgroundColor = [UIColor whiteColor];
+        _knob.userInteractionEnabled = NO;
+        _knob.layer.shadowColor = [UIColor blackColor].CGColor;
+        _knob.layer.shadowOpacity = 0.25;
+        _knob.layer.shadowRadius = 2.0;
+        _knob.layer.shadowOffset = CGSizeMake(0, 1);
+        [self addSubview:_knob];
+    }
+    return self;
+}
+
+- (BOOL)rbTracking { return _tracking; }
+
+- (CGSize)intrinsicContentSize { return CGSizeMake(UIViewNoIntrinsicMetric, 30.0); }
+
+- (void)setValue:(CGFloat)value {
+    if (!isfinite(value)) value = 0;
+    _value = MAX(0.0, MIN(1.0, value));
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = CGRectGetWidth(self.bounds), h = CGRectGetHeight(self.bounds);
+    CGFloat knob = 18.0, barH = 6.0;
+    CGFloat usable = MAX(w - knob, 1.0);
+    CGFloat x = knob * 0.5 + usable * _value;
+    _track.frame = CGRectMake(knob * 0.5, (h - barH) * 0.5, usable, barH);
+    _track.layer.cornerRadius = barH * 0.5;
+    _fill.frame = CGRectMake(knob * 0.5, (h - barH) * 0.5, x - knob * 0.5, barH);
+    _fill.layer.cornerRadius = barH * 0.5;
+    _knob.frame = CGRectMake(x - knob * 0.5, (h - knob) * 0.5, knob, knob);
+    _knob.layer.cornerRadius = knob * 0.5;
+}
+
+- (CGFloat)rbValueAtTouch:(UITouch *)touch {
+    CGFloat knob = 18.0;
+    CGFloat usable = MAX(CGRectGetWidth(self.bounds) - knob, 1.0);
+    return MAX(0.0, MIN(1.0, ([touch locationInView:self].x - knob * 0.5) / usable));
+}
+
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)event;
+    _tracking = YES;
+    self.value = [self rbValueAtTouch:touch];
+    // Sent by hand, like the scrubber: it arms the dismiss suppression.
+    [self sendActionsForControlEvents:UIControlEventTouchDown];
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+    return YES;
+}
+
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)event;
+    self.value = [self rbValueAtTouch:touch];
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+    return YES;
+}
+
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (touch) {
+        self.value = [self rbValueAtTouch:touch];
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+    _tracking = NO;
+    [self sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [super endTrackingWithTouch:touch withEvent:event];
+}
+
+- (void)cancelTrackingWithEvent:(UIEvent *)event {
+    _tracking = NO;
+    [self sendActionsForControlEvents:UIControlEventTouchCancel];
+    [super cancelTrackingWithEvent:event];
+}
+
+@end
+
 @interface RBQuickControlsCard ()
 @property (nonatomic, strong) UIView *view;
 @property (nonatomic, assign) CGFloat styleOpacity;
@@ -686,7 +794,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
 // 0.6.26
 @property (nonatomic, copy) NSArray<NSNumber *> *visible;   // enum indices, in order
 @property (nonatomic, assign) BOOL showBrightness;
-@property (nonatomic, strong) UISlider *brightnessSlider;
+@property (nonatomic, strong) RBQBrightnessBar *brightnessSlider;
 @end
 
 @implementation RBQuickControlsCard
@@ -912,8 +1020,8 @@ static NSUInteger const kRBQTilesPerRow = 3;
 
 - (void)refreshStates {
     if (!self.tiles) return;
-    if (self.brightnessSlider && !self.brightnessSlider.tracking) {
-        self.brightnessSlider.value = (float)[UIScreen mainScreen].brightness;
+    if (self.brightnessSlider && !self.brightnessSlider.rbTracking) {
+        self.brightnessSlider.value = [UIScreen mainScreen].brightness;
     }
     for (NSUInteger k = 0; k < self.tiles.count && k < self.stateLabels.count; k++) {
         UILabel *lab = self.stateLabels[k];
@@ -947,12 +1055,9 @@ static NSUInteger const kRBQTilesPerRow = 3;
         iv.contentMode = UIViewContentModeCenter;
         [iv setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     }
-    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectZero];
-    slider.minimumValue = 0.0f;
-    slider.maximumValue = 1.0f;
-    slider.value = (float)[UIScreen mainScreen].brightness;
-    slider.minimumTrackTintColor = [UIColor systemOrangeColor];
-    slider.maximumTrackTintColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22];
+    RBQBrightnessBar *slider = [[RBQBrightnessBar alloc] initWithFrame:CGRectZero];
+    slider.value = [UIScreen mainScreen].brightness;
+    [slider.heightAnchor constraintEqualToConstant:30.0].active = YES;
     [slider addTarget:self action:@selector(rbTileDown:) forControlEvents:UIControlEventTouchDown];
     [slider addTarget:self action:@selector(rbBrightnessChanged:) forControlEvents:UIControlEventValueChanged];
     [slider addTarget:self action:@selector(rbTileCancel:)
@@ -964,7 +1069,7 @@ static NSUInteger const kRBQTilesPerRow = 3;
     return row;
 }
 
-- (void)rbBrightnessChanged:(UISlider *)slider {
+- (void)rbBrightnessChanged:(RBQBrightnessBar *)slider {
     RBPrivacyArmInteraction();
     [UIScreen mainScreen].brightness = slider.value;
 }
