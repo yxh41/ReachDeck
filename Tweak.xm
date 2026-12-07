@@ -258,8 +258,9 @@ static void RBReadPrefs(void) {
     rbClipboardPersist = d[@"clipboardPersist"] ? [d[@"clipboardPersist"] boolValue] : YES;
     // 0.2.1: the UI switch is "cardAtTop" (off = bottom, the visible band on this
     // device). Honour the old cardAtBottom key too for users upgrading from 0.1.x.
-    rbCardAtBottom = d[@"cardAtTop"] ? ![d[@"cardAtTop"] boolValue]
-                   : (d[@"cardAtBottom"] ? [d[@"cardAtBottom"] boolValue] : YES);
+    // 0.6.31: the "固定在顶部" switch was removed; always the bottom placement,
+    // and a leftover cardAtTop/cardAtBottom from older installs is ignored.
+    rbCardAtBottom = YES;
     // 0.2.20: opacity slider now stores an INTEGER percentage (20..100). A value
     // <= 1.0 is the legacy 0.2.19 fractional format (0.72) -- migrate by treating
     // it as already-normalized. This keeps existing users' appearance identical.
@@ -939,9 +940,13 @@ static UIView *RBLiveCardView(void) {
     // 0.6.23: stacked edges. edgeNear sits right behind the front card, edgeFar
     // behind that (only with three or more cards). Each is a real top-of-card
     // shape: fill and outline share one path and are cut by the card in front.
+    // 0.6.31: the stacked edges are gone at the user's request; only the page
+    // dots remain above the card. The edge code stays behind a NO so the old
+    // look is one flag away.
+    static const BOOL kRBShowStackEdges = NO;
     UIView *rear = nil;      // edgeNear (kept as `rear` for the code below)
     UIView *rearFar = nil;
-    if (showPeek) {
+    if (showPeek && kRBShowStackEdges) {
         CGFloat R = rbStyleCorner;
         CGFloat lw = (rbStyleBorder > 0.01) ? MIN(rbStyleBorder, 1.0) : 0.0;
         for (int k = 0; k < 2; k++) {
@@ -1008,7 +1013,7 @@ static UIView *RBLiveCardView(void) {
 
     // 0.3.3: the shadow + grabber are created AFTER the stack so they render
     // above the card (a sibling added earlier would be covered by it).
-    if (showPeek && rear) {
+    if (showPeek) {
         // Invisible tap target over the edges: a tap still steps to the next
         // card, the way the old pill did ('RDB4' keeps the hitTest bridge).
         RBReachDeckPeekButton *tap = [[RBReachDeckPeekButton alloc] initWithFrame:CGRectZero];
@@ -1030,15 +1035,19 @@ static UIView *RBLiveCardView(void) {
         rbPeekLabel = nil;
 
         NSMutableArray *edgeCons = [NSMutableArray arrayWithArray:@[
-            [rear.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:10],
-            [rear.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-10],
-            [rear.topAnchor constraintEqualToAnchor:stack.topAnchor constant:-kRBPeekEdge],
-            [rear.heightAnchor constraintEqualToConstant:(kRBPeekEdge + 0.5)],
             [tap.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:24],
             [tap.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-24],
             [tap.bottomAnchor constraintEqualToAnchor:stack.topAnchor],
             [tap.heightAnchor constraintEqualToConstant:(kRBPeekOffset + 4.0)],
         ]];
+        if (rear) {
+            [edgeCons addObjectsFromArray:@[
+                [rear.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:10],
+                [rear.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:-10],
+                [rear.topAnchor constraintEqualToAnchor:stack.topAnchor constant:-kRBPeekEdge],
+                [rear.heightAnchor constraintEqualToConstant:(kRBPeekEdge + 0.5)],
+            ]];
+        }
         if (rearFar) {
             [edgeCons addObjectsFromArray:@[
                 [rearFar.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor constant:20],
@@ -1053,7 +1062,7 @@ static UIView *RBLiveCardView(void) {
         NSUInteger dotCount = MIN(sorted.count, (NSUInteger)6);
         UIStackView *dots = [[UIStackView alloc] init];
         dots.axis = UILayoutConstraintAxisHorizontal;
-        dots.spacing = 4.0;
+        dots.spacing = rear ? 4.0 : 5.0;
         dots.alignment = UIStackViewAlignmentCenter;
         dots.translatesAutoresizingMaskIntoConstraints = NO;
         dots.userInteractionEnabled = NO;
@@ -1061,9 +1070,11 @@ static UIView *RBLiveCardView(void) {
             UIView *dot = [[UIView alloc] initWithFrame:CGRectZero];
             dot.translatesAutoresizingMaskIntoConstraints = NO;
             dot.userInteractionEnabled = NO;
-            dot.layer.cornerRadius = 1.5;
-            [dot.widthAnchor constraintEqualToConstant:3.0].active = YES;
-            [dot.heightAnchor constraintEqualToConstant:3.0].active = YES;
+            // 0.6.31: dots alone (no edge behind them) are a little larger.
+            CGFloat d = rear ? 3.0 : 5.0;
+            dot.layer.cornerRadius = d * 0.5;
+            [dot.widthAnchor constraintEqualToConstant:d].active = YES;
+            [dot.heightAnchor constraintEqualToConstant:d].active = YES;
             [dots addArrangedSubview:dot];
         }
         [container addSubview:dots];
@@ -1071,10 +1082,11 @@ static UIView *RBLiveCardView(void) {
         [NSLayoutConstraint activateConstraints:@[
             [dots.centerXAnchor constraintEqualToAnchor:stack.centerXAnchor],
             [dots.centerYAnchor constraintEqualToAnchor:stack.topAnchor
-                                               constant:-(kRBPeekEdge * 0.5)],
+                                               constant:(rear ? -(kRBPeekEdge * 0.5) : -8.0)],
         ]];
 
-        NSMutableArray *fade = [NSMutableArray arrayWithObjects:rear, dots, nil];
+        NSMutableArray *fade = [NSMutableArray arrayWithObject:dots];
+        if (rear) [fade addObject:rear];
         if (rearFar) [fade addObject:rearFar];
         rbPeekFadeViews = [fade copy];
 

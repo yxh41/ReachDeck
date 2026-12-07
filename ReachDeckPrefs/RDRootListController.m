@@ -33,7 +33,6 @@ static NSDictionary<NSString *, NSArray *> *RDRowIcons(void) {
         @"privacyAutoPop":     @[@"arrow.up.square.fill",      [UIColor systemGreenColor]],
         @"cardNowPlaying":     @[@"music.note",                [UIColor systemPinkColor]],
         @"cardClipboard":      @[@"doc.on.clipboard.fill",     [UIColor systemTealColor]],
-        @"cardAtTop":          @[@"arrow.up.to.line",          [UIColor systemPurpleColor]],
         @"cardCompact":        @[@"rectangle.compress.vertical", [UIColor systemPurpleColor]],
     };
 }
