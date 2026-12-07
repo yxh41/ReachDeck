@@ -1,4 +1,8 @@
 #import "RBQuickControlsCard.h"
+#import "RBTheme.h"
+
+// 0.6.18: theme generation this card was last built for (one instance per card type).
+static NSUInteger sRBThemeGen = 0;
 #import "RBPrivacyCard.h"   // shared interaction suppression
 #import <dlfcn.h>            // dlopen for private frameworks
 #import <objc/runtime.h>     // objc_getClass / class_copyMethodList
@@ -701,7 +705,9 @@ static NSUInteger const kRBQTilesPerRow = 3;
     if (border < 0) border = 0;
     if (border > 3) border = 3;
     if (_styleOpacity == opacity && _styleCorner == corner &&
-        _styleBorder == border && _styleCompact == compact) return;
+        _styleBorder == border && _styleCompact == compact &&
+        sRBThemeGen == RBThemeGeneration()) return;
+    sRBThemeGen = RBThemeGeneration();
     _styleOpacity = opacity;
     _styleCorner = corner;
     _styleBorder = border;
@@ -786,19 +792,13 @@ static NSUInteger const kRBQTilesPerRow = 3;
 
     UIControl *root = [[UIControl alloc] initWithFrame:CGRectZero];
     root.translatesAutoresizingMaskIntoConstraints = NO;
-    root.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:self.styleOpacity];
-    root.layer.cornerRadius = self.styleCorner;
-    root.layer.cornerCurve = kCACornerCurveContinuous;
-    root.layer.borderWidth = self.styleBorder;
-    root.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
-    root.clipsToBounds = YES;
+    // 0.6.18: surface comes from the shared theme (glass or flat).
+    RBThemeStyleCardRoot(root, self.styleOpacity, self.styleCorner, self.styleBorder);
     root.tag = kRBQRootTag;
     root.userInteractionEnabled = YES;
 
     UILabel *header = [[UILabel alloc] initWithFrame:CGRectZero];
-    header.text = @"快捷开关";
-    header.font = [UIFont systemFontOfSize:(self.styleCompact ? 10.0 : 11.0) weight:UIFontWeightSemibold];
-    header.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
+    RBThemeStyleHeader(header, @"快捷开关", @"switch.2", [UIColor systemOrangeColor], self.styleCompact);
     header.translatesAutoresizingMaskIntoConstraints = NO;
 
     self.tiles = [NSMutableArray arrayWithCapacity:RBQCount];

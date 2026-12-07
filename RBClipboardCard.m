@@ -1,4 +1,8 @@
 #import "RBClipboardCard.h"
+#import "RBTheme.h"
+
+// 0.6.18: theme generation this card was last built for (one instance per card type).
+static NSUInteger sRBThemeGen = 0;
 #import "RBPrivacyCard.h"   // shared interaction suppression
 #import <objc/runtime.h>    // associated object: row index
 
@@ -122,7 +126,9 @@ static NSString *RBClipboardSingleLine(NSString *text, NSUInteger limit) {
     if (border < 0) border = 0;
     if (border > 3) border = 3;
     if (_styleOpacity == opacity && _styleCorner == corner &&
-        _styleBorder == border && _styleCompact == compact) return;
+        _styleBorder == border && _styleCompact == compact &&
+        sRBThemeGen == RBThemeGeneration()) return;
+    sRBThemeGen = RBThemeGeneration();
     _styleOpacity = opacity;
     _styleCorner = corner;
     _styleBorder = border;
@@ -355,7 +361,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     row.translatesAutoresizingMaskIntoConstraints = NO;
     row.tag = kRBClipboardTag;
     row.userInteractionEnabled = YES;
-    row.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.06];
+    row.backgroundColor = RBThemeTileFill();
     row.layer.cornerRadius = 7;
     row.layer.cornerCurve = kCACornerCurveContinuous;
     [row addTarget:self action:@selector(rbTouchDown:) forControlEvents:UIControlEventTouchDown];
@@ -624,12 +630,8 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
 
     UIView *root = [[UIView alloc] initWithFrame:CGRectZero];
     root.translatesAutoresizingMaskIntoConstraints = NO;
-    root.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:_styleOpacity];
-    root.layer.cornerRadius = _styleCorner;
-    root.layer.cornerCurve = kCACornerCurveContinuous;
-    root.layer.borderWidth = _styleBorder;
-    root.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
-    root.clipsToBounds = YES;
+    // 0.6.18: surface comes from the shared theme (glass or flat).
+    RBThemeStyleCardRoot(root, _styleOpacity, _styleCorner, _styleBorder);
     root.tag = kRBClipboardTag;
     root.userInteractionEnabled = YES;
     [root setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
@@ -659,9 +661,7 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     headerRow.userInteractionEnabled = NO;
 
     UILabel *header = [[UILabel alloc] init];
-    header.text = @"剪贴板历史";
-    header.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
-    header.font = [UIFont systemFontOfSize:(_styleCompact ? 10 : 11) weight:UIFontWeightSemibold];
+    RBThemeStyleHeader(header, @"剪贴板历史", @"doc.on.clipboard.fill", [UIColor systemTealColor], _styleCompact);
     [header setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [headerRow addArrangedSubview:header];
 

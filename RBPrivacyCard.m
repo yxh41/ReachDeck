@@ -1,4 +1,8 @@
 #import "RBPrivacyCard.h"
+#import "RBTheme.h"
+
+// 0.6.18: theme generation this card was last built for (one instance per card type).
+static NSUInteger sRBThemeGen = 0;
 #import <math.h>          // 0.3.1: floor/fabs for the height-driven row cap
 #import <objc/runtime.h>
 #import <objc/message.h>   // objc_msgSend for SBWorkspace openApplicationWithBundleID:
@@ -272,7 +276,9 @@ void RBPrivacyCancelInteraction(void) {
     if (border < 0) border = 0;
     if (border > 3) border = 3;
     if (_styleOpacity == opacity && _styleCorner == corner &&
-        _styleBorder == border && _styleCompact == compact) return;
+        _styleBorder == border && _styleCompact == compact &&
+        sRBThemeGen == RBThemeGeneration()) return;
+    sRBThemeGen = RBThemeGeneration();
     _styleOpacity = opacity;
     _styleCorner = corner;
     _styleBorder = border;
@@ -885,13 +891,8 @@ void RBPrivacyCancelInteraction(void) {
 
     UIView *root = [[UIView alloc] initWithFrame:CGRectZero];
     root.translatesAutoresizingMaskIntoConstraints = NO;
-    root.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:_styleOpacity];
-    root.layer.cornerRadius = _styleCorner;
-    root.layer.cornerCurve = kCACornerCurveContinuous;
-    // 0.2.20: border width is user-adjustable (0..3 pt). 0 hides the white ring.
-    root.layer.borderWidth = _styleBorder;
-    root.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
-    root.clipsToBounds = YES;
+    // 0.6.18: surface comes from the shared theme (glass or flat).
+    RBThemeStyleCardRoot(root, _styleOpacity, _styleCorner, _styleBorder);
     // Highest hugging/compression resistance: never grow to fill spare space.
     [root setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     [root setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
@@ -915,9 +916,7 @@ void RBPrivacyCancelInteraction(void) {
     ]];
 
     UILabel *header = [[UILabel alloc] init];
-    header.text = @"隐私";
-    header.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
-    header.font = [UIFont systemFontOfSize:(_styleCompact ? 10 : 11) weight:UIFontWeightSemibold];
+    RBThemeStyleHeader(header, @"隐私", @"hand.raised.fill", [UIColor systemGreenColor], _styleCompact);
     [self.contentStack addArrangedSubview:header];
 
     // Rows live in their own stack so renderRows() can clear/repopulate without
@@ -1085,7 +1084,7 @@ void RBPrivacyCancelInteraction(void) {
     CGFloat vpad = _styleCompact ? 6 : 8;
     UIView *box = [[UIView alloc] init];
     box.translatesAutoresizingMaskIntoConstraints = NO;
-    box.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.12];
+    box.backgroundColor = RBThemeTileFill();
     box.layer.cornerRadius = _styleCompact ? 9 : 12;
     box.layer.cornerCurve = kCACornerCurveContinuous;
     box.tag = 0x52444231; // 'RDB1' row; 'RDB2' menu/overlay is also accepted

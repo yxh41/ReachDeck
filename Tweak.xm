@@ -9,6 +9,11 @@
 #import "RBNowPlayingCard.h"
 #import "RBAppLauncherCard.h"
 #import "RBQuickControlsCard.h"
+#import "RBTheme.h"
+
+// 0.6.18: a handful of lines for the swipe / dismiss path only, so a field
+// report can say which side won. Read with: oslog | grep ReachDeck
+#define RDLog(fmt, ...) NSLog(@"[ReachDeck] " fmt, ##__VA_ARGS__)
 
 // ============================================================================
 // ReachDeck — pluggable HUD for the Reachability window's empty half.
@@ -254,6 +259,7 @@ static void RBReadPrefs(void) {
     rbStyleBorder = bd < 0 ? 0 : (bd > 3 ? 3 : bd);
     rbStyleCompact = d[@"cardCompact"] ? [d[@"cardCompact"] boolValue] : NO;
     rbStyleGlass = d[@"cardStyle"] ? ([d[@"cardStyle"] integerValue] == 0) : YES;
+    RBThemeSetGlass(rbStyleGlass); // cards rebuild on the next RBRebuildCards
 }
 
 // Darwin callback. The Reachability view only exists while the window is up, so
@@ -265,34 +271,8 @@ static UIView *rbTopEffect = nil;
 static id rbLiveController = nil;
 
 // ============================================================================
-// 0.6.16: card material. Applied by the container at mount, on top of what
-// each card builds, so the five card files keep a single drawing path and the
-// flat style stays byte-for-byte what it was.
+// 0.6.16: glass backdrop for the rear band (cards get theirs from RBTheme).
 static NSInteger const kRBGlassTag = 0x52444757; // 'RDGW': blur backdrop, never hit-tested
-
-static UIColor *RBCardAccent(NSString *ident) {
-    if ([ident isEqualToString:@"dockapps"])      return [UIColor systemBlueColor];
-    if ([ident isEqualToString:@"quickcontrols"]) return [UIColor systemOrangeColor];
-    if ([ident isEqualToString:@"privacy"])       return [UIColor systemGreenColor];
-    if ([ident isEqualToString:@"nowplaying"])    return [UIColor systemPinkColor];
-    if ([ident isEqualToString:@"clipboard"])     return [UIColor systemTealColor];
-    return [UIColor whiteColor];
-}
-
-static UILabel *RBFindLabel(UIView *root, NSString *text, NSUInteger depth) {
-    if (!root || depth > 4 || !text.length) return nil;
-    for (UIView *sub in root.subviews) {
-        if ([sub isKindOfClass:[UILabel class]]) {
-            NSString *t = ((UILabel *)sub).text;
-            // Also match a header that already carries the glyph ("\uFFFC  title").
-            if ([t isEqualToString:text] ||
-                [t hasSuffix:[@"  " stringByAppendingString:text]]) return (UILabel *)sub;
-        }
-        UILabel *deep = RBFindLabel(sub, text, depth + 1);
-        if (deep) return deep;
-    }
-    return nil;
-}
 
 static UIView *RBMakeGlass(void) {
     UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:
@@ -311,53 +291,6 @@ static void RBPinGlass(UIView *glass, UIView *host) {
         [glass.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
         [glass.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
     ]];
-}
-
-static void RBDecorateCard(id<RBCard> card, UIView *v) {
-    if (!v) return;
-    UIView *old = [v viewWithTag:kRBGlassTag];
-    NSString *title = [card respondsToSelector:@selector(rbRailTitle)] ? [card rbRailTitle] : nil;
-    if (!rbStyleGlass) {
-        [old removeFromSuperview];
-        // Undo the accent glyph: plain .text falls back to the label's own colour.
-        UILabel *plain = RBFindLabel(v, title, 0);
-        if (plain && ![plain.text isEqualToString:title]) plain.text = title;
-        v.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:rbStyleOpacity];
-        v.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
-        return;
-    }
-    if (!old) RBPinGlass(RBMakeGlass(), v);
-    // The tint layer keeps the opacity slider meaningful: 20% is almost pure
-    // glass, 100% is a dark card with only a hint of the wallpaper.
-    v.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:rbStyleOpacity * 0.55];
-    v.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.22].CGColor;
-
-    // Accent glyph in front of the card's own header (built once per view).
-    NSString *glyph = [card respondsToSelector:@selector(rbRailImageName)] ? [card rbRailImageName] : nil;
-    UILabel *header = RBFindLabel(v, title, 0);
-    if (header && glyph.length && header.attributedText.length > 0 &&
-        ![header.attributedText attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL]) {
-        UIFont *font = header.font ?: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-        UIImageSymbolConfiguration *cfg =
-            [UIImageSymbolConfiguration configurationWithPointSize:font.pointSize weight:UIImageSymbolWeightBold];
-        UIImage *img = [[UIImage systemImageNamed:glyph withConfiguration:cfg]
-                        imageWithTintColor:RBCardAccent([card rbIdentifier])
-                             renderingMode:UIImageRenderingModeAlwaysOriginal];
-        if (img) {
-            NSTextAttachment *att = [[NSTextAttachment alloc] init];
-            att.image = img;
-            CGFloat h = font.capHeight + 2.0;
-            CGFloat w = img.size.height > 0 ? img.size.width * (h / img.size.height) : h;
-            att.bounds = CGRectMake(0, (font.capHeight - h) / 2.0, w, h);
-            NSMutableAttributedString *str = [[NSMutableAttributedString alloc] init];
-            [str appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
-            [str appendAttributedString:[[NSAttributedString alloc] initWithString:
-                [@"  " stringByAppendingString:title]
-                attributes:@{NSFontAttributeName: font,
-                             NSForegroundColorAttributeName: [[UIColor whiteColor] colorWithAlphaComponent:0.78]}]];
-            header.attributedText = str;
-        }
-    }
 }
 
 // 0.6.15: one teardown for "the deck is gone" (disappear, disabled live, every
@@ -593,6 +526,32 @@ static RBReachDeckSwipeHandler *rbSwipeHandler = nil;
 }
 @end
 
+// 0.6.18: reset SpringBoard's own reachability recognisers (the manager keeps
+// them in ivars). Toggling enabled cancels one that is already tracking the
+// finger, so a swipe that we have claimed can no longer turn into a dismiss.
+static void RBCancelSystemReachabilityGestures(void) {
+    Class mc = objc_getClass("SBReachabilityManager");
+    id mgr = [mc respondsToSelector:@selector(sharedInstance)] ? [mc sharedInstance] : nil;
+    if (!mgr) return;
+    static BOOL logged = NO;
+    for (Class c = object_getClass(mgr); c && c != [NSObject class]; c = class_getSuperclass(c)) {
+        unsigned int n = 0;
+        Ivar *ivars = class_copyIvarList(c, &n);
+        for (unsigned int i = 0; i < n; i++) {
+            const char *type = ivar_getTypeEncoding(ivars[i]);
+            if (!type || type[0] != '@') continue;
+            id val = object_getIvar(mgr, ivars[i]);
+            if (![val isKindOfClass:[UIGestureRecognizer class]]) continue;
+            UIGestureRecognizer *gr = (UIGestureRecognizer *)val;
+            if (!logged) RDLog(@"system gesture ivar %s = %@ state=%ld",
+                               ivar_getName(ivars[i]), NSStringFromClass([gr class]), (long)gr.state);
+            if (gr.enabled) { gr.enabled = NO; gr.enabled = YES; }
+        }
+        free(ivars);
+    }
+    logged = YES;
+}
+
 static UIView *RBLiveCardView(void) {
     if (rbCurrentCardIndex >= rbSortedCards.count) return nil;
     return [rbSortedCards[rbCurrentCardIndex] rbView];
@@ -606,6 +565,7 @@ static UIView *RBLiveCardView(void) {
     UIView *live = RBLiveCardView();
     UIView *tv = touch.view;
     if (!live || !tv || !(tv == live || [tv isDescendantOfView:live])) return NO;
+    RDLog(@"swipe touch on %@", NSStringFromClass([tv class]));
     for (UIView *v = tv; v && v != live.superview; v = v.superview) {
         // The now-playing scrubber tracks horizontal drags itself, and an open
         // row menu owns its touches: never steal either.
@@ -652,7 +612,9 @@ static UIView *RBLiveCardView(void) {
 
     switch (pan.state) {
         case UIGestureRecognizerStateBegan:
+            RDLog(@"swipe began idx=%lu", (unsigned long)rbCurrentCardIndex);
             RBPrivacyArmInteraction();
+            RBCancelSystemReachabilityGestures();
             self.startIndex = rbCurrentCardIndex;
             [live.layer removeAllAnimations];
             break;
@@ -672,6 +634,8 @@ static UIView *RBLiveCardView(void) {
                           rbCurrentCardIndex == self.startIndex &&
                           (fabs(tx) > 70.0 || fling);
             NSUInteger count = rbSortedCards.count;
+            RDLog(@"swipe end state=%ld tx=%.0f vx=%.0f commit=%d",
+                  (long)pan.state, tx, vx, commit);
             if (commit && count >= 2) {
                 NSInteger dir = (tx < 0) ? 1 : -1; // left = next
                 NSUInteger next = (dir > 0) ? (self.startIndex + 1) % count
@@ -1073,7 +1037,6 @@ static UIView *RBLiveCardView(void) {
         v.alpha = 1.0;
         v.transform = CGAffineTransformIdentity;
         v.translatesAutoresizingMaskIntoConstraints = NO;
-        RBDecorateCard(card, v);
         // Card stack: exactly one card is laid out at a time.
         if (showPeek) v.hidden = (i != rbCurrentCardIndex);
         [stack addArrangedSubview:v];
@@ -1424,10 +1387,23 @@ static UIView *RBLiveCardView(void) {
 // calls deactivateReachability, so "open app" still collapses normally.
 - (void)deactivateReachability {
     if (rbEnabled && RBPrivacyInteractionActive()) {
+        RDLog(@"deactivateReachability swallowed (card interaction)");
         return;
     }
+    if (rbEnabled && rbContainer) RDLog(@"deactivateReachability passed through");
 
     %orig;
+}
+// 0.6.18 FIX: the manager is the delegate of SpringBoard's own reachability
+// recognisers. While a finger is on a card (armed by hitTest / the swipe),
+// none of them may start, so a horizontal swipe on the card can never turn
+// into the system "slide away" dismiss. Off the card nothing changes.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (rbEnabled && rbContainer && RBPrivacyInteractionActive()) {
+        RDLog(@"blocked system gesture %@", NSStringFromClass([g class]));
+        return NO;
+    }
+    return %orig;
 }
 %end
 

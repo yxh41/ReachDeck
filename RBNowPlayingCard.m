@@ -1,4 +1,8 @@
 #import "RBNowPlayingCard.h"
+#import "RBTheme.h"
+
+// 0.6.18: theme generation this card was last built for (one instance per card type).
+static NSUInteger sRBThemeGen = 0;
 #import "RBPrivacyCard.h"   // shared interaction suppression
 #import <CoreFoundation/CoreFoundation.h>
 #import <math.h>
@@ -559,7 +563,9 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     if (border < 0) border = 0;
     if (border > 3) border = 3;
     if (_styleOpacity == opacity && _styleCorner == corner &&
-        _styleBorder == border && _styleCompact == compact) return;
+        _styleBorder == border && _styleCompact == compact &&
+        sRBThemeGen == RBThemeGeneration()) return;
+    sRBThemeGen = RBThemeGeneration();
     _styleOpacity = opacity;
     _styleCorner = corner;
     _styleBorder = border;
@@ -1144,12 +1150,8 @@ static UIImage *rbAppIcon(NSString *bundleID) {
 
     UIView *root = [[UIView alloc] initWithFrame:CGRectZero];
     root.translatesAutoresizingMaskIntoConstraints = NO;
-    root.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:_styleOpacity];
-    root.layer.cornerRadius = _styleCorner;
-    root.layer.cornerCurve = kCACornerCurveContinuous;
-    root.layer.borderWidth = _styleBorder;
-    root.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
-    root.clipsToBounds = YES;
+    // 0.6.18: surface comes from the shared theme (glass or flat).
+    RBThemeStyleCardRoot(root, _styleOpacity, _styleCorner, _styleBorder);
     // No tag on the root on purpose: the card body must stay transparent to
     // touches so the Reachability dismiss gesture still works inside the card.
     // Only the transport buttons carry 'RDB6', and only they swallow.
@@ -1187,9 +1189,7 @@ static UIImage *rbAppIcon(NSString *bundleID) {
     self.headerRow = headerRow;
 
     self.headerLabel = [[UILabel alloc] init];
-    self.headerLabel.text = @"正在播放";
-    self.headerLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
-    self.headerLabel.font = [UIFont systemFontOfSize:(_styleCompact ? 10 : 11) weight:UIFontWeightSemibold];
+    RBThemeStyleHeader(self.headerLabel, @"正在播放", @"music.note", [UIColor systemPinkColor], _styleCompact);
     self.headerLabel.userInteractionEnabled = NO;
     [self.headerLabel setContentHuggingPriority:UILayoutPriorityRequired
                                         forAxis:UILayoutConstraintAxisHorizontal];
