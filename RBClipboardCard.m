@@ -16,6 +16,9 @@ static NSUInteger const kRBDefaultRowLimit = 5;      // visible rows when height
 // 20-item cap.
 static NSUInteger const kRBPinCap = 10;
 static NSInteger const kRBClipActionBase = 0x5243; // preview action buttons ('RC' + n)
+// 0.6.29: preview overlay tag ('RDBV'); the window hitTest bridge returns any
+// hit inside it unchanged instead of redirecting to the deck row underneath.
+static NSInteger const kRBClipOverlayTag = 0x52444256;
 
 typedef NS_ENUM(NSInteger, RBClipAction) {
     RBClipActionRestore = 0,
@@ -179,6 +182,7 @@ static NSString *RBClipboardTimeText(NSDate *date) {
 - (void)rbShowPreviewAtIndex:(NSUInteger)index;
 - (void)rbDismissPreview:(BOOL)animated;
 - (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture;
+- (void)rbPreviewBackdrop:(UIControl *)sender;
 - (void)rbLoadHistory;
 - (void)rbScheduleSave;
 - (void)rbNormalizeHistory;
@@ -675,13 +679,14 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
     [self rbDismissPreview:NO];
     RBPrivacyArmInteraction();
 
-    UIView *overlay = [[UIView alloc] initWithFrame:win.bounds];
+    // 0.6.29: a UIControl backdrop instead of a tap recognizer; recognizers do
+    // not start in this window, control tracking does.
+    UIControl *overlay = [[UIControl alloc] initWithFrame:win.bounds];
+    overlay.tag = kRBClipOverlayTag;
     overlay.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.68];
     overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     overlay.userInteractionEnabled = YES;
-    UITapGestureRecognizer *tap =
-        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rbPreviewTapped:)];
-    [overlay addGestureRecognizer:tap];
+    [overlay addTarget:self action:@selector(rbPreviewBackdrop:) forControlEvents:UIControlEventTouchUpInside];
 
     // 0.6.12: pin the panel to the top of the usable area. Under Reachability
     // the whole interface is shifted down, so the top of the screen is empty
@@ -911,6 +916,11 @@ static BOOL RBClipboardIsConcealed(UIPasteboard *pb) {
         [self.clearButton setTitleColor:[[UIColor whiteColor] colorWithAlphaComponent:0.62]
                                forState:UIControlStateNormal];
     }
+}
+
+- (void)rbPreviewBackdrop:(UIControl *)sender {
+    (void)sender;
+    [self rbDismissPreview:YES];
 }
 
 - (void)rbPreviewTapped:(UITapGestureRecognizer *)gesture {

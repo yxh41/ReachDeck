@@ -491,11 +491,18 @@ void RBCollapseAndOpenURL(NSURL *url) {
         [mgr performSelector:@selector(deactivateReachability)];
     }
     NSURL *pending = [url copy];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
+    // 0.6.29: SBSOpenSensitiveURLAndUnlock is a synchronous request to
+    // SpringBoard's own server. Called on SpringBoard's main thread it waited
+    // on itself until the request timed out: the jump was slow and the whole
+    // UI froze meanwhile. Make the call from a background queue so the main
+    // thread stays free to serve it; fall back to openURL on main.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         RBOpenSensitiveFn fn = RBOpenSensitiveURLFn();
         if (fn && fn((__bridge CFURLRef)pending, YES)) return;
-        [[UIApplication sharedApplication] openURL:pending options:@{} completionHandler:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[UIApplication sharedApplication] openURL:pending options:@{} completionHandler:nil];
+        });
     });
 }
 

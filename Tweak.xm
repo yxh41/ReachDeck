@@ -1537,6 +1537,13 @@ static UIView *RBLiveCardView(void) {
 static UIView *RBWindowHit(UIWindow *win, CGPoint point, UIEvent *event, UIView *candidate) {
     if (!rbTopEffect || !rbContainer) return candidate;
 
+    // 0.6.29: the clipboard preview sits on this window above the deck. Its
+    // buttons were never pressed: the bridge below found the deck row under the
+    // finger and returned that instead (or a sticky row from the long-press).
+    for (UIView *v = candidate; v; v = v.superview) {
+        if (v.tag == 0x52444256) { rbStickyRow = nil; return candidate; }
+    }
+
     // 0.2.7 FIX: ReachPlayer's emptyView trick. During the reachability slide the
     // window coordinate system moves (logs show down at y=-178 on our row, then
     // the matching up at y=0 on SBReachabilityBackgroundView). UIKit cancels a
