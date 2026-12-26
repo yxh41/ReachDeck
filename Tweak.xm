@@ -9,6 +9,7 @@
 #import "RBNowPlayingCard.h"
 #import "RBAppLauncherCard.h"
 #import "RBQuickControlsCard.h"
+#import "RBRespringCard.h"
 #import "RBTheme.h"
 
 
@@ -47,12 +48,15 @@ static RBNowPlayingCard *nowPlayingCard = nil;
 static RBAppLauncherCard *dockAppsCard = nil;
 // 0.6.0: quick controls card — flashlight / ringer / low power / dark / orient lock / lock.
 static RBQuickControlsCard *quickCard = nil;
+// 0.6.33: respring / logout card
+static RBRespringCard *respringCard = nil;
 static BOOL rbEnabled = YES;
 static BOOL rbCardPrivacy = YES;
 static BOOL rbCardClipboard = YES;
 static BOOL rbCardNowPlaying = YES;
 static BOOL rbCardDockApps = YES;
 static BOOL rbCardQuick = YES;
+static BOOL rbCardRespring = YES;
 // 0.5.2: bundle IDs picked in Settings. Empty or nil means "follow the dock",
 // which is why the dock path had to stay: an unconfigured install must keep
 // working after the upgrade without anyone opening Settings.
@@ -172,6 +176,10 @@ static void RBRebuildCards(void) {
         if (!clipboardCard) clipboardCard = [[RBClipboardCard alloc] init];
         [cards addObject:clipboardCard];
     }
+    if (rbCardRespring) {
+        if (!respringCard) respringCard = [[RBRespringCard alloc] init];
+        [cards addObject:respringCard];
+    }
     if (clipboardCard) [clipboardCard rbSetPersistEnabled:rbClipboardPersist];
     // 0.6.15: the card object outlives its switch (statics keep state across
     // toggles), so its 2s pasteboard poll used to keep running after the card
@@ -238,6 +246,7 @@ static void RBReadPrefs(void) {
     rbCardClipboard = d[@"cardClipboard"] ? [d[@"cardClipboard"] boolValue] : YES;
     rbCardDockApps = d[@"cardDockApps"] ? [d[@"cardDockApps"] boolValue] : YES;
     rbCardQuick = d[@"cardQuick"] ? [d[@"cardQuick"] boolValue] : YES;
+    rbCardRespring = d[@"cardRespring"] ? [d[@"cardRespring"] boolValue] : YES;
     // 0.6.8: auto-pop the privacy card when it has content. Default NO so an
     // upgrade never changes an existing install's card order behaviour.
     rbPrivacyAutoPop = d[@"privacyAutoPop"] ? [d[@"privacyAutoPop"] boolValue] : NO;
@@ -625,14 +634,16 @@ static UIBezierPath *RBRearPath(CGRect r, CGFloat radius) {
         // 'RDBA'..'RDBK' the dock-apps card root ('RDBA') and its ten tiles
         // (0.5.5 raised the cap from eight to ten, so the range grew with it);
         // 'RDBL'..'RDBU' the quick-controls card root and its nine tiles
-        // (0.6.4 raised the count from six to nine, so the range grew with it).
+        // (0.6.4 raised the count from six to nine, so the range grew with it);
+        // 0x52444257..'RDB9' the respring card root and its two buttons.
         if (v.tag == 0x52444231 || v.tag == 0x52444232 ||
             v.tag == 0x52444233 || v.tag == 0x52444234 ||
             v.tag == 0x52444235 || v.tag == 0x52444236 ||
             v.tag == 0x52444237 ||
             (v.tag >= 0x52444238 && v.tag <= 0x5244423D) ||
             (v.tag >= 0x52444241 && v.tag <= 0x5244424B) ||
-            (v.tag >= 0x5244424C && v.tag <= 0x52444255)) return hit;
+            (v.tag >= 0x5244424C && v.tag <= 0x52444255) ||
+            (v.tag >= 0x52444257 && v.tag <= 0x52444259)) return hit;
     }
     // 0.6.16: with two or more cards, an untagged spot on the live card (its
     // header, padding, an empty row) is still the card: keep the touch so a

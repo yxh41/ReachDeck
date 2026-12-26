@@ -9,21 +9,21 @@ static NSString *const kRDOrderKey = @"cardOrder";
 // Must stay in sync with each card's -rbIdentifier in the tweak. The array
 // order below is also the built-in rbPriority order used by "restore default".
 static NSString *const kRDCardIDs[] = {
-    @"dockapps", @"quickcontrols", @"privacy", @"nowplaying", @"clipboard"
+    @"dockapps", @"quickcontrols", @"privacy", @"nowplaying", @"clipboard", @"respring"
 };
 static NSString *const kRDCardNames[] = {
-    @"常用 App", @"快捷开关", @"隐私", @"正在播放", @"剪贴板历史"
+    @"常用 App", @"快捷开关", @"隐私", @"正在播放", @"剪贴板历史", @"注销"
 };
 // Same symbols and colours as the root page's switches, so a card is
 // recognisable at a glance on both screens.
 static NSString *const kRDCardIcons[] = {
-    @"square.grid.2x2.fill", @"switch.2", @"eye.fill", @"music.note", @"doc.on.clipboard.fill"
+    @"square.grid.2x2.fill", @"switch.2", @"eye.fill", @"music.note", @"doc.on.clipboard.fill", @"arrow.clockwise"
 };
 // Prefs key of each card's on/off switch, same order as kRDCardIDs.
 static NSString *const kRDCardKeys[] = {
-    @"cardDockApps", @"cardQuick", @"cardPrivacy", @"cardNowPlaying", @"cardClipboard"
+    @"cardDockApps", @"cardQuick", @"cardPrivacy", @"cardNowPlaying", @"cardClipboard", @"cardRespring"
 };
-static NSUInteger const kRDCardCount = 5;
+static NSUInteger const kRDCardCount = 6;
 
 @interface RDCardOrderController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -95,12 +95,12 @@ static NSUInteger const kRDCardCount = 5;
     if (i == NSNotFound) return nil;
     NSArray<UIColor *> *colors = @[[UIColor systemBlueColor], [UIColor systemOrangeColor],
                                    [UIColor systemGreenColor], [UIColor systemPinkColor],
-                                   [UIColor systemTealColor]];
+                                   [UIColor systemTealColor], [UIColor systemOrangeColor]];
     return RDIconTile(kRDCardIcons[i], colors[i]);
 }
 
 - (void)rdSaveOrder {
-    // Persist all five IDs, including currently-disabled cards: the tweak
+    // Persist all six IDs, including currently-disabled cards: the tweak
     // simply ignores entries whose card is not enabled, so re-enabling a card
     // later restores its place in the user's order.
     [RDBaseListController rdSetValue:[self.order copy] forKey:kRDOrderKey];

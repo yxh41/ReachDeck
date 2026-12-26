@@ -2,7 +2,6 @@
 #import "RDAppPickerController.h"
 #import "RDCardOrderController.h"
 #import "RDQuickTilesController.h"
-#import "RDRespringController.h"
 #import "RDShared.h"
 
 // Present on PSListController since iOS 7; declared here so the build does not
@@ -35,7 +34,7 @@ static NSDictionary<NSString *, NSArray *> *RDRowIcons(void) {
         @"cardNowPlaying":     @[@"music.note",                [UIColor systemPinkColor]],
         @"cardClipboard":      @[@"doc.on.clipboard.fill",     [UIColor systemTealColor]],
         @"cardCompact":        @[@"rectangle.compress.vertical", [UIColor systemPurpleColor]],
-        @"rdRespringLink":     @[@"arrow.clockwise",           [UIColor systemOrangeColor]],
+        @"cardRespring":       @[@"arrow.clockwise",           [UIColor systemOrangeColor]],
     };
 }
 
@@ -78,8 +77,6 @@ static BOOL RDBoolSetting(NSDictionary *settings, NSString *key, BOOL fallback) 
             } else if ([ident isEqualToString:@"rdQuickTilesLink"]) {
                 [spec setButtonAction:@selector(rdOpenQuickTiles)];
                 self.rdTilesLink = spec;
-            } else if ([ident isEqualToString:@"rdRespringLink"]) {
-                [spec setButtonAction:@selector(rdOpenRespring)];
             } else if ([ident isEqualToString:@"rdResetLink"]) {
                 [spec setButtonAction:@selector(rdConfirmReset)];
             }
@@ -200,7 +197,6 @@ static BOOL RDBoolSetting(NSDictionary *settings, NSString *key, BOOL fallback) 
     for (PSSpecifier *spec in _specifiers) {
         NSString *ident = [spec propertyForKey:@"id"];
         if (!ident.length || [ident isEqualToString:@"enabled"] ||
-            [ident isEqualToString:@"rdRespringLink"] ||
             [ident isEqualToString:@"rdResetLink"]) continue;
         // Slider rows are a custom cell that ignores `enabled`; leave them.
         if ([spec propertyForKey:@"cellClass"]) continue;
@@ -222,8 +218,6 @@ static BOOL RDBoolSetting(NSDictionary *settings, NSString *key, BOOL fallback) 
     if ([ident isEqualToString:@"rdAppPickerLink"] || [ident isEqualToString:@"rdCardOrderLink"] ||
         [ident isEqualToString:@"rdQuickTilesLink"]) {
         cell.accessoryView = [self rdAccessoryWithValue:[self rdValueTextForLink:ident]];
-    } else if ([ident isEqualToString:@"rdRespringLink"]) {
-        cell.accessoryView = [self rdAccessoryWithValue:@""];
     }
     return cell;
 }
@@ -242,7 +236,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
         cell.textLabel.textColor = [UIColor systemRedColor];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
     } else if ([ident isEqualToString:@"rdAppPickerLink"] || [ident isEqualToString:@"rdCardOrderLink"] ||
-        [ident isEqualToString:@"rdQuickTilesLink"] || [ident isEqualToString:@"rdRespringLink"]) {
+        [ident isEqualToString:@"rdQuickTilesLink"]) {
         NSNumber *enabled = [spec propertyForKey:@"enabled"];
         BOOL on = !enabled || enabled.boolValue;
         cell.textLabel.textColor = on ? [UIColor labelColor] : [UIColor tertiaryLabelColor];
@@ -263,7 +257,7 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
     }
     // Card order: how many cards are switched on right now.
     NSUInteger on = 0;
-    for (NSString *k in @[@"cardDockApps", @"cardQuick", @"cardPrivacy", @"cardNowPlaying", @"cardClipboard"]) {
+    for (NSString *k in @[@"cardDockApps", @"cardQuick", @"cardPrivacy", @"cardNowPlaying", @"cardClipboard", @"cardRespring"]) {
         if (RDBoolSetting(settings, k, YES)) on++;
     }
     return [NSString stringWithFormat:@"已开 %lu 张", (unsigned long)on];
@@ -312,11 +306,6 @@ forRowAtIndexPath:(NSIndexPath *)indexPath {
 - (void)rdOpenQuickTiles {
     RDQuickTilesController *tiles = [[RDQuickTilesController alloc] init];
     [self.navigationController pushViewController:tiles animated:YES];
-}
-
-- (void)rdOpenRespring {
-    RDRespringController *respring = [[RDRespringController alloc] init];
-    [self.navigationController pushViewController:respring animated:YES];
 }
 
 - (void)rdConfirmReset {
