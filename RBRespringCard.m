@@ -2,9 +2,12 @@
 #import "RBTheme.h"
 
 #import <fcntl.h>
+#import <signal.h>
 #import <spawn.h>
 #import <sys/wait.h>
 #import <unistd.h>
+
+extern char **environ;
 
 // Tags in the container's hitTest whitelist (0x52444257..0x52444259).
 static NSInteger const kRBRRootTag = 0x52444257;
@@ -13,13 +16,15 @@ static NSInteger const kRBRHardTag = 0x52444259;
 static NSTimeInterval const kRBRConfirmWindow = 3.0;
 
 // Run a command with stdout/stderr silenced; returns YES only on exit status 0.
+// The card runs inside SpringBoard, whose sandbox may refuse spawning helpers;
+// pass environ explicitly (roothide's /var/jb/usr/bin/* needs a real envp).
 static BOOL RBRRunCommand(const char *const argv[]) {
     posix_spawn_file_actions_t fa;
     if (posix_spawn_file_actions_init(&fa) != 0) return NO;
     posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
     pid_t pid = 0;
-    int rc = posix_spawn(&pid, argv[0], &fa, NULL, (char *const *)argv, NULL);
+    int rc = posix_spawn(&pid, argv[0], &fa, NULL, (char *const *)argv, environ);
     posix_spawn_file_actions_destroy(&fa);
     if (rc != 0) return NO;
     int status = 0;
@@ -27,6 +32,9 @@ static BOOL RBRRunCommand(const char *const argv[]) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+// Every path is tried in order; if none can spawn, SIGKILL our own SpringBoard
+// process. launchd immediately relaunches it, which is exactly what respring
+// does — and a process can always kill itself, even under a strict sandbox.
 static void RBRPerformCommands(NSArray<NSArray<NSString *> *> *commands,
                                void (^onFailure)(void)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -41,7 +49,9 @@ static void RBRPerformCommands(NSArray<NSArray<NSString *> *> *commands,
                 break;
             }
         }
-        if (!ok && onFailure) {
+        if (!ok) {
+            kill(getpid(), SIGKILL);
+            // Only reachable if SIGKILL itself failed, which cannot happen.
             dispatch_async(dispatch_get_main_queue(), onFailure);
         }
     });
@@ -166,7 +176,9 @@ static void RBRPerformCommands(NSArray<NSArray<NSString *> *> *commands,
 - (void)rbRespring {
     __weak typeof(self) weakSelf = self;
     RBRPerformCommands(@[
+        @[@"/var/jb/usr/bin/launchctl", @"reboot", @"userspace"],
         @[@"/usr/bin/launchctl", @"reboot", @"userspace"],
+        @[@"/var/jb/usr/bin/killall", @"-9", @"SpringBoard"],
         @[@"/usr/bin/killall", @"-9", @"SpringBoard"],
     ], ^{
         [weakSelf rbShowFailure];
@@ -176,6 +188,7 @@ static void RBRPerformCommands(NSArray<NSArray<NSString *> *> *commands,
 - (void)rbHardRespring {
     __weak typeof(self) weakSelf = self;
     RBRPerformCommands(@[
+        @[@"/var/jb/usr/bin/killall", @"-9", @"SpringBoard"],
         @[@"/usr/bin/killall", @"-9", @"SpringBoard"],
     ], ^{
         [weakSelf rbShowFailure];
